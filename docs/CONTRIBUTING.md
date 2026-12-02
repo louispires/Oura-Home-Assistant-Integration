@@ -15,7 +15,7 @@ Thank you for your interest in contributing! This document provides guidelines f
 
 ### Prerequisites
 
-- Docker (the test suite runs inside the `homeassistant/home-assistant:2026.9` image, Python 3.14)
+- Docker (the test suite runs inside the `homeassistant/home-assistant:2026.11` image, Python 3.14)
 - A Home Assistant 2026.3.0+ instance for manual testing
 - Oura Ring account with API access
 

@@ -21,7 +21,7 @@ docker compose -f docker-compose.test.yml run --rm test pytest tests/test_sensor
 docker compose -f docker-compose.test.yml run --rm test pytest tests/test_sensor.py::test_sensor_device_info -v
 ```
 
-Test image pinned to `homeassistant/home-assistant:2026.9` (Python 3.14). pytest reads `pytest.ini` (the `[tool.pytest.ini_options]` block in `pyproject.toml` is ignored). Async tests use `@pytest.mark.anyio` (anyio plugin, asyncio backend via the `anyio_backend` fixture in `tests/conftest.py`); pytest-asyncio is not installed.
+Test image pinned to `homeassistant/home-assistant:2026.11` (Python 3.14). pytest reads `pytest.ini` (the `[tool.pytest.ini_options]` block in `pyproject.toml` is ignored). Async tests use `@pytest.mark.anyio` (anyio plugin, asyncio backend via the `anyio_backend` fixture in `tests/conftest.py`); pytest-asyncio is not installed.
 
 No local lint/format command is configured. CI (`.github/workflows/validate.yml`) runs hassfest, HACS validation, and a non-blocking flake8.
 
