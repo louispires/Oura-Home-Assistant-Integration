@@ -180,7 +180,8 @@ config/
       statistics.py
       strings.json
       brand/
-        icon.png
+        icon.png, icon@2x.png, logo.png, logo@2x.png
+        dark_icon.png, dark_icon@2x.png, dark_logo.png, dark_logo@2x.png
       translations/
         de.json
         en.json
