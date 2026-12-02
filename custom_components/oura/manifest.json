@@ -1,8 +1,10 @@
 {
   "domain": "oura",
   "name": "Oura Ring",
+  "categories": ["health_wellbeing"],
   "codeowners": ["@louispires"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dependencies": ["application_credentials", "recorder"],
   "documentation": "https://github.com/louispires/oura-v2-custom-component",
   "integration_type": "service",

@@ -34,7 +34,7 @@ docker compose -f docker-compose.test.yml run --rm test
 docker compose -f docker-compose.test.yml run --rm test pytest tests/test_sensor.py -v
 ```
 
-Test image: `homeassistant/home-assistant:2026.9` (Python 3.14). Config is `pytest.ini`; async tests use `@pytest.mark.anyio` (anyio plugin, asyncio backend) — pytest-asyncio is not installed. Minimum supported Home Assistant: 2026.3.0.
+Test image: `homeassistant/home-assistant:2026.11` (Python 3.14). Config is `pytest.ini`; async tests use `@pytest.mark.anyio` (anyio plugin, asyncio backend) — pytest-asyncio is not installed. Minimum supported Home Assistant: 2026.3.0.
 
 ## Conventions
 

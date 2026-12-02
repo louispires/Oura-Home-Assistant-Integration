@@ -10,7 +10,7 @@ Current release baseline in repository:
 - **Minimum Home Assistant**: 2026.3.0
 - **Entity model**: 118 sensors + 2 binary sensors
 - **Architecture**: DataUpdateCoordinator + configuration-driven sensor definitions
-- **Testing**: 247 tests passing in Docker test harness (`homeassistant/home-assistant:2026.9`)
+- **Testing**: 247 tests passing in Docker test harness (`homeassistant/home-assistant:2026.11`)
 
 ## Core Architecture
 
