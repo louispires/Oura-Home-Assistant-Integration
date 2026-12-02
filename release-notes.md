@@ -1,4 +1,28 @@
-﻿# Oura Ring v2 Integration v2.12.0
+﻿# Oura Ring v2 Integration v2.12.1
+
+## 🔧 MAINTENANCE IN v2.12.1 — brand images and integration categories
+
+### New icon and logo, with dark-theme versions
+
+- **Changed**: the integration now ships the full set of brand images Home Assistant reads from its `brand/` folder: icon and logo at normal and 2× resolution, plus `dark_` versions for dark themes. The icon is now the Oura mark on a transparent background (it was a white mark on a black square), the same artwork as in the Home Assistant brands repository. The previous 180×180 icon failed hassfest's new size check (256×256 required).
+- **Removed**: the unused `icon.png` next to `manifest.json`. Home Assistant and HACS only read `brand/`.
+
+### Integration category
+
+- **Added**: the manifest declares the **Health & wellbeing** category and **Cloud** connectivity, which HACS and Home Assistant use to group and filter integrations.
+
+## ⚠️ UPGRADE NOTES
+
+- No configuration changes. If the old icon still shows after updating, reload the browser page.
+
+## 🧪 TESTING & VALIDATION
+
+- ✅ 247 automated tests passing, now against the `homeassistant/home-assistant:2026.11` image (up from 2026.9).
+- ✅ hassfest and HACS validation pass with no warnings. CI now uses `actions/checkout` and `actions/setup-python` v7 and lints on Python 3.14.
+
+**Full changes**: [#92](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/92)
+
+# Oura Ring v2 Integration v2.12.0
 
 ## 🐛 FIXES IN v2.12.0 — one writer per sum statistic ([#86](https://github.com/louispires/Oura-Home-Assistant-Integration/issues/86))
 
