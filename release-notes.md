@@ -1,4 +1,21 @@
-﻿# Oura Ring v2 Integration v2.12.1
+﻿# Oura Ring v2 Integration (unreleased)
+
+## ✨ NEW — intraday history
+
+### Hourly statistics
+
+- **Added**: Oura's intraday data as hourly long-term statistics: heart rate, sleep HRV, MET and ring battery (mean, min, max), and minutes of deep, light and REM sleep, awake time, charging and non-wear per hour. They are external statistics named `Oura …` (ids `oura:<entry id>_<series>`), without entities. Pick them in the History panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. See [Intraday History](docs/SENSORS.md#intraday-history).
+- Every update writes the hours its fetch covers, so hours Oura syncs late are corrected by the next update, the daily reconcile or `oura.reconcile_statistics`. The first setup imports the configured historical months.
+
+### Ring battery
+
+- **Changed**: the ring battery endpoint is fetched for the whole update window instead of only its newest sample. Ring Battery Level, Ring Last Sync and Ring Charging still report the newest sample.
+
+## ⚠️ UPGRADE NOTES
+
+- Existing installs get the new history from the next update on. To fill earlier days, run `oura.reconcile_statistics` with `days` set to how far back you want it.
+
+# Oura Ring v2 Integration v2.12.1
 
 ## 🔧 MAINTENANCE IN v2.12.1 — brand images and integration categories
 

@@ -121,6 +121,7 @@ def _client_response_error(status: int, headers: dict | None = None) -> ClientRe
 def _make_client_with_mock_http() -> OuraApiClient:
     """Build a client with a mocked OAuth2Session and cached aiohttp session."""
     hass = MagicMock()
+    hass.config.time_zone = "UTC"
     session = MagicMock()
     session.async_ensure_token_valid = AsyncMock()
     session.valid_token = True

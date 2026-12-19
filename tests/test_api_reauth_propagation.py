@@ -7,7 +7,7 @@ guard only sees exceptions the endpoint methods let out, and
 rejected token there was absorbed as an ordinary per-batch outage and the
 integration went on serving stale data instead of asking for reauth.
 """
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -87,6 +87,7 @@ async def test_an_ordinary_failure_is_still_absorbed_when_batching():
 
     assert result == {
         "data": [{"bpm": 60}, {"bpm": 61}],
+        "coverage_start": datetime(2026, 1, 1, tzinfo=UTC),
         "_heartrate_fetch_failed": True,
     }
 
