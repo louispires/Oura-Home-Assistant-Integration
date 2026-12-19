@@ -20,7 +20,13 @@ from .const import (
     CONF_STATISTICS_RECONCILE_DAYS,
     DEFAULT_STATISTICS_RECONCILE_DAYS,
 )
-from .history import OuraHourlyHistory, build_history
+from .history import (
+    REST_MODE,
+    OuraEvent,
+    OuraEventStore,
+    OuraHourlyHistory,
+    build_history,
+)
 from .lifetime import OuraLifetimeCounters
 from .statistics import async_import_statistics
 
@@ -50,6 +56,7 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_reconcile_day: date | None = None
         self.lifetime = OuraLifetimeCounters(hass, entry)
         self.history = OuraHourlyHistory(hass, entry)
+        self.events = OuraEventStore(hass, entry.entry_id)
         # Imports run in poll order, each reading the sum baseline the previous one wrote.
         self._history_lock = asyncio.Lock()
         # Poll payload waiting for the import worker, and whether it is a reconcile.
@@ -234,12 +241,46 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if reconcile:
                     self.history.clear()
                 await self.history.async_write(history)
+                refreshed, removed = await self._async_refresh_ongoing_rest_modes(history.events)
+                self.events.async_merge([*history.events, *refreshed], history.event_coverage, removed)
         except Exception as err:
             _LOGGER.warning(
                 "Intraday history import failed (the next poll retries the last day; "
                 "oura.reconcile_statistics refills older days): %s",
                 err,
             )
+
+    async def _async_refresh_ongoing_rest_modes(
+        self, events: list[OuraEvent]
+    ) -> tuple[list[OuraEvent], set[str]]:
+        """Fetch stored ongoing rest modes the fetch window no longer returns.
+
+        The list endpoint filters by start day, so a rest mode longer than the
+        window would otherwise stay ongoing forever.
+        """
+        fetched = {event.uid for event in events}
+        refreshed: list[OuraEvent] = []
+        removed: set[str] = set()
+        for uid in self.events.ongoing_uids(REST_MODE.kind) - fetched:
+            try:
+                record = await self.api_client.async_get_rest_mode_period(uid)
+            except Exception as err:
+                _LOGGER.debug("Could not refresh rest mode %s (will retry): %s", uid, err)
+                continue
+            if record is None:
+                removed.add(uid)
+            elif event := REST_MODE.event(record):
+                refreshed.append(event)
+        return refreshed, removed
+
+    async def async_flush_events(self) -> None:
+        """Write pending history events now.
+
+        Under the import lock, so no import merges between this write and the
+        entry unload cancelling the imports still queued.
+        """
+        async with self._history_lock:
+            await self.events.async_flush()
 
     async def async_initialize_lifetime(self, days: int) -> None:
         """Load the lifetime counters' history once (installs from before the counters)."""

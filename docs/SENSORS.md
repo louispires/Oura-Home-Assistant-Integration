@@ -1,6 +1,6 @@
 # Sensor Reference
 
-The integration creates **118 sensors and 2 binary sensors** on one **Oura Ring** device per account, plus hourly [intraday history](#intraday-history) statistics.
+The integration creates **118 sensors, 2 binary sensors and 1 calendar (disabled by default)** on one **Oura Ring** device per account, plus hourly [intraday history](#intraday-history) statistics.
 
 - Entity IDs below are the defaults. A second Oura account gets a `_2` suffix, and renamed entities keep whatever ID you gave them.
 - **Diagnostic** sensors appear in the device page's *Diagnostic* section and are left out of auto-generated dashboards.
@@ -215,7 +215,7 @@ The daily sensors they are based on (Steps, Active Calories, …) start a new cy
 
 ## Intraday History
 
-Oura's intraday data is kept as hourly long-term statistics. They are written after every update from the data that update fetched, so hours Oura syncs late are corrected on the next update, by the daily reconcile, or by the `oura.reconcile_statistics` action. The first setup imports the configured historical months.
+Oura's intraday data is kept as hourly long-term statistics and as events of a history calendar. Both are written after every update from the data that update fetched, so hours and events Oura syncs late are corrected on the next update, by the daily reconcile, or by the `oura.reconcile_statistics` action. The first setup imports the configured historical months.
 
 ### Hourly statistics
 
@@ -237,3 +237,17 @@ External statistics, one row per hour (UTC), with no entity. Pick them by name i
 Use `stat_types: change` for the minute series, `mean`, `min` and `max` for the others.
 
 The minute series read 0 for hours the ring has not synced yet. A later update or the daily reconcile corrects them once Oura has the data.
+
+### History calendar
+
+`calendar.oura_ring_history` is disabled by default; enable it on the Oura Ring device page. It is a history view: it holds past periods with their exact start and end, which show in the calendar panel and answer `calendar.get_events`. Events appear only once Oura reports them, usually after the ring syncs, so the calendar's state is rarely on and calendar triggers rarely fire. Events are kept for a year, also while the calendar is disabled, so enabling it shows the past right away.
+
+| Event | From |
+| --- | --- |
+| Sleep, Nap, Rest | Sleep periods, with durations, efficiency, heart rate, HRV and readiness |
+| Charging | Battery samples: in the charger, with the battery level at start and end |
+| Ring off | Activity data: the ring was not worn for 10 minutes or more |
+| Workout (e.g. Walking) | Workouts, with intensity, calories and distance |
+| Session (e.g. Meditation) | Mindfulness sessions |
+| Rest mode | Rest mode periods; one still running ends at the current time |
+| Tag | Enhanced tags; a tag without an end is a 1-minute event |

@@ -26,6 +26,7 @@ def _make_coordinator(lifetime_initialized: bool = True) -> MagicMock:
     coordinator.async_load_historical_data = AsyncMock()
     coordinator.async_initialize_lifetime = MagicMock(return_value="lifetime_init")
     coordinator.lifetime.async_load = AsyncMock()
+    coordinator.events.async_load = AsyncMock()
     coordinator.lifetime.initialized = lifetime_initialized
     return coordinator
 
@@ -133,6 +134,7 @@ def _bare_coordinator(mock_hass, mock_config_entry, api_data) -> OuraDataUpdateC
     coordinator.lifetime = MagicMock(initialized=False)
     coordinator._lifetime_retry_days = None
     coordinator.history = MagicMock(async_write=AsyncMock())
+    coordinator.events = MagicMock(ongoing_uids=MagicMock(return_value=set()))
     coordinator._history_lock = asyncio.Lock()
     coordinator._pending_history = None
     coordinator._history_task = None

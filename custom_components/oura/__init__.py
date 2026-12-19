@@ -21,11 +21,12 @@ from .const import (
     DEFAULT_STATISTICS_RECONCILE_DAYS,
 )
 from .coordinator import OuraDataUpdateCoordinator
+from .history import async_remove_store as async_remove_event_store
 from .lifetime import async_remove_store as async_remove_lifetime_store
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.CALENDAR]
 
 SERVICE_RECONCILE_STATISTICS = "reconcile_statistics"
 ATTR_DAYS = "days"
@@ -90,6 +91,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await coordinator.lifetime.async_load()
+    await coordinator.events.async_load()
 
     if not historical_data_imported:
         # The full historical import below covers today's reconcile window.
@@ -142,7 +144,9 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        # A reload reads the event file right away; a delayed save would land after it.
+        await coordinator.async_flush_events()
         # Remove the domain service once the last entry is gone.
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_RECONCILE_STATISTICS)
@@ -151,5 +155,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the lifetime counter state of a removed entry."""
+    """Delete the lifetime counter state and the history events of a removed entry."""
     await async_remove_lifetime_store(hass, entry.entry_id)
+    await async_remove_event_store(hass, entry.entry_id)

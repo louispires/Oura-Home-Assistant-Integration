@@ -1,7 +1,9 @@
-"""Hourly history written to a real recorder and read back."""
+"""Intraday history written to a real recorder and read back, also through the calendar."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,7 +20,9 @@ from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from custom_components.oura.history import OuraHourlyHistory, build_history
+from custom_components.oura.calendar import OuraHistoryCalendar
+from custom_components.oura.coordinator import OuraDataUpdateCoordinator
+from custom_components.oura.history import OuraEventStore, OuraHourlyHistory, build_history
 
 UTC = timezone.utc
 ENTRY = MagicMock(entry_id="01JZ8Q2K4V6X9C3B5N7M1P0R2T", unique_id="0a1b2c3d4e5f-6789", title="ring@example.com")
@@ -202,3 +206,74 @@ async def test_each_account_gets_its_own_series_named_after_its_title(hass):
         "oura:0a1b2c3d4e5f_6789_heart_rate": "Oura Heart Rate (ring@example.com)",
         "oura:fedcba987654_3210_heart_rate": "Oura Heart Rate (partner@example.com)",
     }
+
+
+def _coordinator(hass) -> OuraDataUpdateCoordinator:
+    coordinator = OuraDataUpdateCoordinator.__new__(OuraDataUpdateCoordinator)
+    coordinator.hass = hass
+    coordinator.entry = ENTRY
+    coordinator.history = OuraHourlyHistory(hass, ENTRY)
+    coordinator.events = OuraEventStore(hass, ENTRY.entry_id)
+    coordinator._history_lock = asyncio.Lock()
+    coordinator.api_client = MagicMock()
+    return coordinator
+
+
+async def _import(hass, coordinator, data: dict, now: str) -> None:
+    with patch("custom_components.oura.coordinator.dt_util", new=SimpleNamespace(utcnow=lambda: _at(now))):
+        await coordinator._async_import_history(data, reconcile=False)
+    written = hass.loop.create_future()
+    get_instance(hass).queue_task(SynchronizeTask(written))
+    await written
+
+
+def _battery(*samples) -> dict:
+    return {"ring_battery_level": {"coverage_start": _at("2026-12-17T00:00:00+00:00"), "data": [
+        {"timestamp": ts, "charging": on, "in_charger": on, "level": level} for ts, on, level in samples
+    ]}}
+
+
+@pytest.mark.anyio
+async def test_reimport_with_more_samples_merges_charging_events(hass):
+    """A late upload fills the gap between two charges: the ring went straight back into the charger."""
+    coordinator = _coordinator(hass)
+    calendar = OuraHistoryCalendar(SimpleNamespace(entry=ENTRY, events=coordinator.events))
+    early = [
+        ("2026-12-17T08:00:00Z", False, 40),
+        ("2026-12-17T08:10:00Z", True, 41),
+        ("2026-12-17T08:20:00Z", False, 50),
+        ("2026-12-17T08:25:00Z", True, 52),
+        ("2026-12-17T08:30:00Z", False, 60),
+    ]
+    await _import(hass, coordinator, _battery(*early), "2026-12-17T10:00:00+00:00")
+    window = (_at("2026-12-17T08:00:00+00:00"), _at("2026-12-17T09:00:00+00:00"))
+    assert len(await calendar.async_get_events(hass, *window)) == 2
+
+    await _import(hass, coordinator, _battery(*early, ("2026-12-17T08:21:00Z", True, 51)), "2026-12-17T10:00:00+00:00")
+
+    events = await calendar.async_get_events(hass, *window)
+    assert [(e.start, e.end, e.summary) for e in events] == [
+        (_at("2026-12-17T08:10:00+00:00"), _at("2026-12-17T08:30:00+00:00"), "Charging"),
+    ]
+    charging = await _rows(hass, "charging", {"state"})
+    assert charging[_at("2026-12-17T08:00:00+00:00")]["state"] == 20
+
+    await coordinator.async_flush_events()
+    restarted = OuraEventStore(hass, ENTRY.entry_id)
+    await restarted.async_load()
+    assert restarted.events(*window, window[1]) == coordinator.events.events(*window, window[1])
+
+
+@pytest.mark.anyio
+async def test_flat_battery_charge_survives_a_merge_with_its_stored_copy(hass):
+    """The ring sent nothing until it was in the charger; the next import must keep that charge."""
+    coordinator = _coordinator(hass)
+    samples = [("2026-12-17T07:00:00Z", True, 0), ("2026-12-17T08:00:00Z", False, 60)]
+
+    await _import(hass, coordinator, _battery(*samples), "2026-12-17T10:00:00+00:00")
+    await _import(hass, coordinator, _battery(*samples, ("2026-12-17T09:00:00Z", False, 59)), "2026-12-17T11:00:00+00:00")
+
+    window = (_at("2026-12-17T00:00:00+00:00"), _at("2026-12-17T12:00:00+00:00"))
+    assert [(e.kind, e.start) for e in coordinator.events.events(*window, window[1])] == [
+        ("charging", _at("2026-12-17T07:00:00+00:00")),
+    ]

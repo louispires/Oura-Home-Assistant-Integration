@@ -1,8 +1,8 @@
-"""Oura intraday history as hourly external statistics."""
+"""Oura intraday history: hourly external statistics and calendar events."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
@@ -17,8 +17,9 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTime
-from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.util import slugify
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util, slugify
 
 from .const import DOMAIN
 from .statistics import _VALID_SLEEP_TYPES, _get_baseline_sum, _get_unit_class
@@ -29,6 +30,9 @@ HOUR = timedelta(hours=1)
 SLOT = timedelta(minutes=5)
 CHARGER_GAP = timedelta(minutes=2)
 MIN_RING_OFF_SLOTS = 2
+STORAGE_VERSION = 1
+EVENT_RETENTION = timedelta(days=365)
+SAVE_DELAY_SECONDS = 60
 
 MEAN_SERIES: dict[str, tuple[str, str | None]] = {
     "heart_rate": ("Oura Heart Rate", "bpm"),
@@ -45,6 +49,7 @@ SUM_SERIES: dict[str, str] = {
     "non_wear": "Oura Non-Wear",
 }
 SLEEP_PHASES = {"1": "deep_sleep", "2": "light_sleep", "3": "rem_sleep", "4": "awake"}
+SLEEP_SUMMARIES = {"long_sleep": "Sleep", "sleep": "Sleep", "late_nap": "Nap", "rest": "Rest"}
 
 
 @dataclass(frozen=True)
@@ -60,9 +65,26 @@ class HourlySum:
 
 
 @dataclass(frozen=True)
+class OuraEvent:
+    uid: str
+    kind: str
+    start: datetime
+    end: datetime
+    summary: str
+    description: str
+    # Still running when Oura last reported it: readers end it at the current time.
+    ongoing: bool = False
+
+    def end_at(self, now: datetime) -> datetime:
+        return max(now, self.start) if self.ongoing else self.end
+
+
+@dataclass(frozen=True)
 class OuraHistory:
     means: list[HourlyMean]
     sums: list[HourlySum]
+    events: list[OuraEvent]
+    event_coverage: dict[str, datetime]
 
 
 def _statistic_id(entry: ConfigEntry, series: str) -> str:
@@ -154,6 +176,34 @@ def _overlap_minutes(
     return hours
 
 
+def _duration(seconds: Any) -> str:
+    minutes = round((seconds or 0) / 60)
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+
+
+def _title(code: str) -> str:
+    return code.replace("_", " ").strip().capitalize()
+
+
+def _describe_sleep(record: dict[str, Any]) -> str:
+    lines = [
+        f"Total sleep {_duration(record.get('total_sleep_duration'))}",
+        f"Deep {_duration(record.get('deep_sleep_duration'))}",
+        f"REM {_duration(record.get('rem_sleep_duration'))}",
+        f"Light {_duration(record.get('light_sleep_duration'))}",
+        f"Awake {_duration(record.get('awake_time'))}",
+    ]
+    if (efficiency := record.get("efficiency")) is not None:
+        lines.append(f"Efficiency {efficiency} %")
+    if (heart_rate := record.get("average_heart_rate")) is not None:
+        lines.append(f"Average heart rate {heart_rate:g} bpm")
+    if (hrv := record.get("average_hrv")) is not None:
+        lines.append(f"Average HRV {hrv:g} ms")
+    if (readiness := (record.get("readiness") or {}).get("score")) is not None:
+        lines.append(f"Readiness {readiness}")
+    return "\n".join(lines)
+
+
 def _sleep(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     coverage = data.get("coverage_start")
     if coverage is None:
@@ -171,6 +221,17 @@ def _sleep(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
             series = SLEEP_PHASES.get(phase)
             if series and moment >= coverage and (hour := _hour(moment)) in stages[series]:
                 stages[series][hour] += 5
+        if (end := _parse(record.get("bedtime_end"))) is None:
+            continue
+        history.events.append(OuraEvent(
+            uid=str(record.get("id") or f"sleep:{start.astimezone(UTC).isoformat()}"),
+            kind="sleep",
+            start=start,
+            end=end,
+            summary=SLEEP_SUMMARIES.get(record.get("type"), "Sleep"),
+            description=_describe_sleep(record),
+        ))
+    history.event_coverage["sleep"] = coverage
     for series, hours in stages.items():
         history.sums.append(HourlySum(series, hours))
 
@@ -225,6 +286,19 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
             continue
         end = min(in_charger[-1] + 1, len(samples) - 1)
         periods.append((times[start], times[end]))
+        # A charge already running at coverage start, or at the end of a window that
+        # failed to fetch, began before the samples of this fetch: its start is not known.
+        if times[start] < charge_coverage:
+            continue
+        history.events.append(OuraEvent(
+            uid=f"charging:{times[start].astimezone(UTC).isoformat()}",
+            kind="charging",
+            start=times[start],
+            end=times[end],
+            summary="Charging",
+            description=f"Battery {samples[start].get('level')} % to {samples[end].get('level')} %",
+        ))
+    history.event_coverage["charging"] = charge_coverage
     history.sums.append(HourlySum("charging", _overlap_minutes(charge_coverage, now, periods)))
 
 
@@ -254,27 +328,107 @@ def _activity(data: dict[str, Any], now: datetime, history: OuraHistory) -> None
     periods = []
     run_start = previous = None
     run_length = 0
+    first_slot = slots[0][0] if slots else None
     for moment, value in [*slots, (None, None)]:
         contiguous = previous is not None and moment == previous + SLOT
         if run_start is not None and (value != "0" or not contiguous):
             if run_length >= MIN_RING_OFF_SLOTS:
-                periods.append((run_start, previous + SLOT))
+                end = previous + SLOT
+                periods.append((run_start, end))
+                if run_start != first_slot and run_start >= coverage:
+                    history.events.append(OuraEvent(
+                        uid=f"ring_off:{run_start.astimezone(UTC).isoformat()}",
+                        kind="ring_off",
+                        start=run_start,
+                        end=end,
+                        summary="Ring off",
+                        description=f"Not worn for {_duration((end - run_start).total_seconds())}",
+                    ))
             run_start, run_length = None, 0
         if value == "0":
             if run_start is None:
                 run_start = moment
             run_length += 1
         previous = moment
+    history.event_coverage["ring_off"] = coverage
     history.sums.append(HourlySum("non_wear", _overlap_minutes(coverage, now, periods)))
 
 
+@dataclass(frozen=True)
+class _RecordKind:
+    kind: str
+    payload: str
+    start_key: str
+    end_key: str
+    describe: Callable[[dict[str, Any]], tuple[str, str]]
+    # Length of a record without an end; without it such a record is ongoing.
+    instant: timedelta | None = None
+
+    def event(self, record: dict[str, Any]) -> OuraEvent | None:
+        if (start := _parse(record.get(self.start_key))) is None:
+            return None
+        end = _parse(record.get(self.end_key))
+        if end is None and self.instant:
+            end = start + self.instant
+        summary, description = self.describe(record)
+        return OuraEvent(
+            uid=str(record.get("id") or f"{self.kind}:{start.astimezone(UTC).isoformat()}"),
+            kind=self.kind,
+            start=start,
+            end=start if end is None else max(end, start),
+            summary=summary,
+            description=description,
+            ongoing=end is None,
+        )
+
+
+def _describe_workout(record: dict[str, Any]) -> tuple[str, str]:
+    parts = []
+    if record.get("label"):
+        parts.append(str(record["label"]))
+    if (intensity := record.get("intensity")) is not None:
+        parts.append(f"Intensity {intensity}")
+    if (calories := record.get("calories")) is not None:
+        parts.append(f"{round(calories)} kcal")
+    if (distance := record.get("distance")) is not None:
+        parts.append(f"{round(distance)} m")
+    return _title(record.get("activity") or "workout"), "\n".join(parts)
+
+
+def _describe_session(record: dict[str, Any]) -> tuple[str, str]:
+    mood = record.get("mood")
+    return _title(record.get("type") or "session"), f"Mood {mood}" if mood else ""
+
+
+def _describe_tag(record: dict[str, Any]) -> tuple[str, str]:
+    code = (record.get("tag_type_code") or "tag").removeprefix("tag_generic_").removeprefix("tag_")
+    return record.get("custom_name") or _title(code), record.get("comment") or ""
+
+
+WORKOUT = _RecordKind("workout", "workout", "start_datetime", "end_datetime", _describe_workout)
+SESSION = _RecordKind("session", "session", "start_datetime", "end_datetime", _describe_session)
+REST_MODE = _RecordKind("rest_mode", "rest_mode", "start_time", "end_time", lambda _record: ("Rest mode", ""))
+TAG = _RecordKind(
+    "tag", "enhanced_tag", "start_time", "end_time", _describe_tag, instant=timedelta(minutes=1)
+)
+
+
+def _documents(data: dict[str, Any], history: OuraHistory, kind: _RecordKind) -> None:
+    """Events of every document Oura returned, the lead day included: documents are complete."""
+    payload = data.get(kind.payload) or {}
+    if (coverage := payload.get("coverage_start")) is None:
+        return
+    history.event_coverage[kind.kind] = coverage
+    history.events.extend(event for record in _records(payload) if (event := kind.event(record)))
+
+
 def build_history(data: dict[str, Any], now: datetime) -> OuraHistory:
-    """Derive hourly series from fetched Oura payloads.
+    """Derive hourly series and events from fetched Oura payloads.
 
     Each endpoint payload carries the ``coverage_start`` its query guarantees;
     only hours from there up to the last hour that ended are emitted.
     """
-    history = OuraHistory(means=[], sums=[])
+    history = OuraHistory(means=[], sums=[], events=[], event_coverage={})
     heart_rate = data.get("heartrate") or {}
     if (coverage := heart_rate.get("coverage_start")) is not None:
         history.means.append(_mean(
@@ -284,7 +438,105 @@ def build_history(data: dict[str, Any], now: datetime) -> OuraHistory:
     _sleep(data.get("sleep_detail") or {}, now, history)
     _activity(data.get("activity") or {}, now, history)
     _battery(data.get("ring_battery_level") or {}, now, history)
+    for kind in (WORKOUT, SESSION, REST_MODE, TAG):
+        _documents(data, history, kind)
     return replace(history, means=[mean for mean in history.means if mean.hours])
+
+
+def _storage_key(entry_id: str) -> str:
+    return f"{DOMAIN}.events.{entry_id}"
+
+
+async def async_remove_store(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete the event store of a removed entry."""
+    await Store(hass, STORAGE_VERSION, _storage_key(entry_id)).async_remove()
+
+
+def _expired(event: OuraEvent, now: datetime) -> bool:
+    return not event.ongoing and event.end < now - EVENT_RETENTION
+
+
+class OuraEventStore:
+    """Calendar events derived from Oura data, kept across restarts for a year."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, _storage_key(entry_id))
+        self._events: dict[str, OuraEvent] = {}
+        self._listeners: list[CALLBACK_TYPE] = []
+        self._save_pending = False
+
+    async def async_load(self) -> None:
+        stored = await self._store.async_load() or {}
+        now = dt_util.utcnow()
+        events = (
+            OuraEvent(**{
+                **event,
+                "start": datetime.fromisoformat(event["start"]),
+                "end": datetime.fromisoformat(event["end"]),
+            })
+            for event in stored.get("events", {}).values()
+        )
+        self._events = {event.uid: event for event in events if not _expired(event, now)}
+
+    def events(self, start: datetime, end: datetime, now: datetime) -> list[OuraEvent]:
+        """Events overlapping [start, end), by start time."""
+        return sorted(
+            (e for e in self._events.values() if e.start < end and e.end_at(now) > start),
+            key=lambda e: e.start,
+        )
+
+    def current_or_next(self, now: datetime) -> OuraEvent | None:
+        upcoming = [e for e in self._events.values() if e.ongoing or e.end > now]
+        return min(upcoming, key=lambda e: e.start, default=None)
+
+    def ongoing_uids(self, kind: str) -> set[str]:
+        return {uid for uid, event in self._events.items() if event.kind == kind and event.ongoing}
+
+    @callback
+    def async_add_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def async_merge(
+        self,
+        events: list[OuraEvent],
+        coverage: dict[str, datetime],
+        removed: Iterable[str] = (),
+    ) -> None:
+        """Upsert ``events``, drop ``removed`` and stored events of a covered kind the fresh data no longer has."""
+        now = dt_util.utcnow()
+        fresh = {event.uid: event for event in events if not _expired(event, now)}
+        removed = set(removed)
+        merged = {
+            uid: event
+            for uid, event in self._events.items()
+            if uid not in removed
+            and not _expired(event, now)
+            and (uid in fresh or event.kind not in coverage or event.start < coverage[event.kind])
+        }
+        merged.update(fresh)
+        if merged == self._events:
+            return
+        self._events = merged
+        self._save_pending = True
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY_SECONDS)
+        for listener in list(self._listeners):
+            listener()
+
+    async def async_flush(self) -> None:
+        """Write a pending delayed save now, before a reloaded entry reads the file."""
+        if self._save_pending:
+            await self._store.async_save(self._data_to_save())
+
+    def _data_to_save(self) -> dict[str, Any]:
+        self._save_pending = False
+        return {
+            "events": {
+                uid: {**asdict(event), "start": event.start.isoformat(), "end": event.end.isoformat()}
+                for uid, event in self._events.items()
+            }
+        }
 
 
 class OuraHourlyHistory:

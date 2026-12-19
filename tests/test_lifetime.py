@@ -469,12 +469,15 @@ async def test_stale_pending_move_is_dropped(
 
 
 @pytest.mark.anyio
-async def test_remove_entry_deletes_counter_state(mock_hass, mock_config_entry, store):
+async def test_remove_entry_deletes_counter_state_and_history_events(mock_hass, mock_config_entry, store):
     store.async_remove = AsyncMock()
+    event_store = MagicMock(async_remove=AsyncMock())
 
-    await async_remove_entry(mock_hass, mock_config_entry)
+    with patch("custom_components.oura.history.Store", return_value=event_store):
+        await async_remove_entry(mock_hass, mock_config_entry)
 
     store.async_remove.assert_awaited_once()
+    event_store.async_remove.assert_awaited_once()
 
 
 @pytest.mark.anyio

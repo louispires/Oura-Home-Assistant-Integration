@@ -44,6 +44,9 @@
     }
   },
   "entity": {
+    "calendar": {
+      "history": {"name": "Historique"}
+    },
     "binary_sensor": {
       "rest_mode": {"name": "Mode repos"},
       "ring_charging": {"name": "Anneau en charge"}
