@@ -237,11 +237,13 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         try:
             history = await self.hass.async_add_executor_job(build_history, data, dt_util.utcnow())
+            refreshed, removed = (
+                await self._async_refresh_ongoing_rest_modes(history.events) if reconcile else ([], set())
+            )
             async with self._history_lock:
                 if reconcile:
                     self.history.clear()
                 await self.history.async_write(history)
-                refreshed, removed = await self._async_refresh_ongoing_rest_modes(history.events)
                 self.events.async_merge([*history.events, *refreshed], history.event_coverage, removed)
         except Exception as err:
             _LOGGER.warning(
@@ -256,20 +258,27 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch stored ongoing rest modes the fetch window no longer returns.
 
         The list endpoint filters by start day, so a rest mode longer than the
-        window would otherwise stay ongoing forever.
+        window would otherwise stay ongoing forever. Only reconciles call this,
+        once a day, and the store drops a rest mode after ONGOING_MAX_AGE, so
+        each one is fetched about 30 times at most.
         """
         fetched = {event.uid for event in events}
         refreshed: list[OuraEvent] = []
         removed: set[str] = set()
-        for uid in self.events.ongoing_uids(REST_MODE.kind) - fetched:
+        for stored in self.events.ongoing(REST_MODE.kind):
+            if stored.uid in fetched:
+                continue
             try:
-                record = await self.api_client.async_get_rest_mode_period(uid)
+                record = await self.api_client.async_get_rest_mode_period(stored.uid)
             except Exception as err:
-                _LOGGER.debug("Could not refresh rest mode %s (will retry): %s", uid, err)
+                _LOGGER.debug("Could not refresh rest mode %s (will retry): %s", stored.uid, err)
                 continue
             if record is None:
-                removed.add(uid)
-            elif event := REST_MODE.event(record):
+                removed.add(stored.uid)
+                continue
+            if not record.get(REST_MODE.start_key):
+                record = {**record, REST_MODE.start_key: stored.start.isoformat()}
+            if event := REST_MODE.event(record):
                 refreshed.append(event)
         return refreshed, removed
 

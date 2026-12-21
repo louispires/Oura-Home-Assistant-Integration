@@ -32,6 +32,8 @@ CHARGER_GAP = timedelta(minutes=2)
 MIN_RING_OFF_SLOTS = 2
 STORAGE_VERSION = 1
 EVENT_RETENTION = timedelta(days=365)
+# A rest mode still running after this long is dropped, which caps its daily refresh.
+ONGOING_MAX_AGE = timedelta(days=30)
 SAVE_DELAY_SECONDS = 60
 
 MEAN_SERIES: dict[str, tuple[str, str | None]] = {
@@ -450,7 +452,9 @@ async def async_remove_store(hass: HomeAssistant, entry_id: str) -> None:
 
 
 def _expired(event: OuraEvent, now: datetime) -> bool:
-    return not event.ongoing and event.end < now - EVENT_RETENTION
+    if event.ongoing:
+        return event.start < now - ONGOING_MAX_AGE
+    return event.end < now - EVENT_RETENTION
 
 
 class OuraEventStore:
@@ -486,8 +490,9 @@ class OuraEventStore:
         upcoming = [e for e in self._events.values() if not e.ongoing and e.end > now]
         return min(upcoming, key=lambda e: e.start, default=None)
 
-    def ongoing_uids(self, kind: str) -> set[str]:
-        return {uid for uid, event in self._events.items() if event.kind == kind and event.ongoing}
+    def ongoing(self, kind: str) -> list[OuraEvent]:
+        """Running events of ``kind``; load and merge drop those older than ONGOING_MAX_AGE."""
+        return [e for e in self._events.values() if e.kind == kind and e.ongoing]
 
     @callback
     def async_add_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:

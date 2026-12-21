@@ -43,8 +43,18 @@ def _stored_uids(hass) -> set[str]:
     return set(json.loads(_file(hass).read_text())["data"]["events"])
 
 
+def _ongoing_uids(store: OuraEventStore) -> set[str]:
+    return {event.uid for event in store.ongoing("rest_mode")}
+
+
+def _stored_rest_mode(uid: str, start: datetime) -> dict:
+    return {"uid": uid, "kind": "rest_mode", "start": start.isoformat(), "end": start.isoformat(),
+            "summary": "Rest mode", "description": "", "ongoing": True}
+
+
 @pytest.mark.anyio
-async def test_events_older_than_a_year_are_dropped_on_load_and_merge(hass):
+async def test_old_events_are_dropped_on_load_and_merge(hass):
+    """Ended events go after a year; rest modes still running after 30 days go too."""
     now = dt_util.utcnow()
     old = now - timedelta(days=400)
     await Store(hass, 1, f"oura.events.{ENTRY_ID}").async_save({"events": {
@@ -52,17 +62,20 @@ async def test_events_older_than_a_year_are_dropped_on_load_and_merge(hass):
                 "end": (old + timedelta(hours=1)).isoformat(), "summary": "old", "description": ""},
         "recent": {"uid": "recent", "kind": "workout", "start": (now - timedelta(days=2)).isoformat(),
                    "end": (now - timedelta(days=2, hours=-1)).isoformat(), "summary": "recent", "description": ""},
-        "open": {"uid": "open", "kind": "rest_mode", "start": old.isoformat(), "end": old.isoformat(),
-                 "summary": "Rest mode", "description": "", "ongoing": True},
+        "open": _stored_rest_mode("open", now - timedelta(days=29)),
+        "stale": _stored_rest_mode("stale", now - timedelta(days=31)),
     }})
     store = OuraEventStore(hass, ENTRY_ID)
 
     await store.async_load()
-    store.async_merge([_event("old again", old)], {})
+    store.async_merge([
+        _event("old again", old),
+        _event("stale again", now - timedelta(days=31), hours=0, kind="rest_mode", ongoing=True),
+    ], {})
 
     [recent] = store.events(old - timedelta(days=1), now)
     assert (recent.uid, recent.ongoing) == ("recent", False)
-    assert store.ongoing_uids("rest_mode") == {"open"}
+    assert _ongoing_uids(store) == {"open"}
 
 
 @pytest.mark.anyio
@@ -138,11 +151,11 @@ def _coordinator(hass, store: OuraEventStore, rest_mode_period) -> OuraDataUpdat
     return coordinator
 
 
-async def _import_without_the_open_rest_mode(coordinator) -> None:
+async def _import_without_the_open_rest_mode(coordinator, reconcile: bool = True) -> None:
     """The fetch window starts after the rest mode began, so the list endpoint misses it."""
     await coordinator._async_import_history({
         "rest_mode": {"coverage_start": dt_util.utcnow() - timedelta(days=1), "data": [], "lead": []},
-    }, reconcile=False)
+    }, reconcile=reconcile)
 
 
 async def _store_with_open_rest_mode(hass) -> tuple[OuraEventStore, datetime]:
@@ -175,7 +188,7 @@ async def test_an_open_rest_mode_oura_no_longer_has_is_removed(hass):
 
     await _import_without_the_open_rest_mode(coordinator)
 
-    assert store.ongoing_uids("rest_mode") == set()
+    assert _ongoing_uids(store) == set()
 
 
 @pytest.mark.anyio
@@ -185,4 +198,62 @@ async def test_an_open_rest_mode_stays_when_oura_cannot_be_reached(hass):
 
     await _import_without_the_open_rest_mode(coordinator)
 
-    assert store.ongoing_uids("rest_mode") == {"r1"}
+    assert _ongoing_uids(store) == {"r1"}
+
+
+@pytest.mark.anyio
+async def test_only_a_reconcile_refreshes_open_rest_modes(hass):
+    store, start = await _store_with_open_rest_mode(hass)
+    coordinator = _coordinator(hass, store, lambda uid: None)
+
+    await _import_without_the_open_rest_mode(coordinator, reconcile=False)
+
+    coordinator.api_client.async_get_rest_mode_period.assert_not_awaited()
+    assert _ongoing_uids(store) == {"r1"}
+
+
+@pytest.mark.anyio
+async def test_a_rest_mode_open_for_over_30_days_is_not_fetched(hass):
+    await Store(hass, 1, f"oura.events.{ENTRY_ID}").async_save({"events": {
+        "stale": _stored_rest_mode("stale", dt_util.utcnow() - timedelta(days=31)),
+    }})
+    store = OuraEventStore(hass, ENTRY_ID)
+    await store.async_load()
+    coordinator = _coordinator(hass, store, lambda uid: None)
+
+    await _import_without_the_open_rest_mode(coordinator)
+
+    coordinator.api_client.async_get_rest_mode_period.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_a_refreshed_rest_mode_without_a_start_keeps_the_stored_start(hass):
+    store, start = await _store_with_open_rest_mode(hass)
+    end = start + timedelta(days=2)
+    coordinator = _coordinator(hass, store, lambda uid: {
+        "id": uid, "start_day": None, "start_time": None, "end_time": end.isoformat(),
+    })
+
+    await _import_without_the_open_rest_mode(coordinator)
+
+    [event] = store.events(start, dt_util.utcnow())
+    assert (event.uid, event.start, event.end) == ("r1", start, end)
+
+
+@pytest.mark.anyio
+async def test_the_import_lock_is_free_while_a_rest_mode_is_fetched(hass):
+    store, _ = await _store_with_open_rest_mode(hass)
+    fetching = asyncio.Event()
+    oura_answers = asyncio.Event()
+
+    async def fetch(uid):
+        fetching.set()
+        await oura_answers.wait()
+
+    coordinator = _coordinator(hass, store, fetch)
+    import_task = asyncio.create_task(_import_without_the_open_rest_mode(coordinator))
+    await fetching.wait()
+
+    assert not coordinator._history_lock.locked()
+    oura_answers.set()
+    await import_task

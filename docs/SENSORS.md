@@ -249,5 +249,5 @@ The minute series read 0 for hours the ring has not synced yet. A later update o
 | Ring off | Activity data: the ring was not worn for 10 minutes or more |
 | Workout (e.g. Walking) | Workouts, with intensity, calories and distance |
 | Session (e.g. Meditation) | Mindfulness sessions |
-| Rest mode | Rest mode periods; one still running appears once it ends |
+| Rest mode | Rest mode periods; one still running appears once it ends, if it ends within 30 days |
 | Tag | Enhanced tags; a tag without an end is a 1-minute event |
