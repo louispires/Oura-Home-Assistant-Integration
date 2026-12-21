@@ -188,6 +188,25 @@ def test_charger_flicker_inside_a_charge_keeps_one_charge():
     assert charging == pytest.approx(charge.total_seconds() / 60, abs=1e-6)
 
 
+def test_charging_minutes_start_after_a_window_that_failed_to_fetch():
+    """Zeros written over the failed window would replace minutes stored from an earlier fetch."""
+    data = _battery(
+        ("2026-12-17T02:00:00Z", True, True, 20),
+        ("2026-12-17T02:30:00Z", False, False, 60),
+        ("2026-12-17T08:00:00Z", True, True, 30),
+        ("2026-12-17T08:30:00Z", False, False, 70),
+        coverage="2026-12-17T00:00:00+00:00",
+    )
+    data["ring_battery_level"]["failed_until"] = _at("2026-12-17T06:00:00+00:00")
+
+    history = build_history(data, now=NOW)
+
+    charging = _series(history, "charging").hours
+    assert min(charging) == _at("2026-12-17T06:00:00+00:00")
+    assert charging[_at("2026-12-17T08:00:00+00:00")] == 30
+    assert _at("2026-12-17T02:00:00+00:00") in _series(history, "ring_battery").hours
+
+
 def test_lone_charging_sample_without_charger_counts_no_minutes():
     history = build_history(
         _battery(

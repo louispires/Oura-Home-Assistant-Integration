@@ -212,6 +212,9 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     history.means.append(_mean(
         "ring_battery", coverage, now, ((moment, s.get("level")) for moment, s in pairs)
     ))
+    # Charging minutes are a zero-filled sum chain: written across a window that
+    # failed to fetch, they would overwrite real minutes with zeros.
+    charge_coverage = max(coverage, data.get("failed_until") or coverage)
 
     periods = []
     # A charge runs from its first charging sample to the sample after the ring
@@ -222,7 +225,7 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
             continue
         end = min(in_charger[-1] + 1, len(samples) - 1)
         periods.append((times[start], times[end]))
-    history.sums.append(HourlySum("charging", _overlap_minutes(coverage, now, periods)))
+    history.sums.append(HourlySum("charging", _overlap_minutes(charge_coverage, now, periods)))
 
 
 def _activity(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:

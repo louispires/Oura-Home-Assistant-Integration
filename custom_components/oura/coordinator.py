@@ -235,7 +235,11 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.history.clear()
                 await self.history.async_write(history)
         except Exception as err:
-            _LOGGER.warning("Intraday history import failed (will retry next poll): %s", err)
+            _LOGGER.warning(
+                "Intraday history import failed (the next poll retries the last day; "
+                "oura.reconcile_statistics refills older days): %s",
+                err,
+            )
 
     async def async_initialize_lifetime(self, days: int) -> None:
         """Load the lifetime counters' history once (installs from before the counters)."""

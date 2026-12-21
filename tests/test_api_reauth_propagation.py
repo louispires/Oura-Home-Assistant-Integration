@@ -71,7 +71,7 @@ async def test_an_ordinary_failure_is_still_absorbed():
 
     assert await client._async_get_heartrate(date(2026, 3, 1), date(2026, 3, 15)) == {
         "data": [],
-        "_heartrate_fetch_failed": True,
+        "_partial_fetch": True,
     }
 
 
@@ -88,7 +88,7 @@ async def test_an_ordinary_failure_is_still_absorbed_when_batching():
     assert result == {
         "data": [{"bpm": 60}, {"bpm": 61}],
         "coverage_start": datetime(2026, 1, 1, tzinfo=UTC),
-        "_heartrate_fetch_failed": True,
+        "_partial_fetch": True,
     }
 
 

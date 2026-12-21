@@ -20,7 +20,7 @@ from .const import API_BASE_URL, USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
 
-_HEARTRATE_FAILED_MARKER = "_heartrate_fetch_failed"
+_PARTIAL_FETCH_MARKER = "_partial_fetch"
 _MAX_RATE_LIMIT_WAIT_SECONDS = 30
 _BATTERY_LEAD = timedelta(hours=6)
 _BATTERY_MAX_RANGE = timedelta(days=30)
@@ -107,10 +107,10 @@ class OuraApiClient:
                 _LOGGER.debug("Error fetching %s data: %s", key, result)
                 data[key] = {}
             else:
-                # Heart-rate fetches intentionally absorb non-auth errors to
-                # preserve shape for downstream consumers. Count those absorbed
+                # Heart rate and battery fetches absorb non-auth errors of single
+                # requests to keep the data of the others. Count those absorbed
                 # failures here for connectivity diagnostics.
-                if isinstance(result, dict) and result.pop(_HEARTRATE_FAILED_MARKER, False):
+                if isinstance(result, dict) and result.pop(_PARTIAL_FETCH_MARKER, False):
                     failed_endpoints += 1
                     _LOGGER.debug("Error fetching %s data: one or more requests failed", key)
                 data[key] = result
@@ -181,7 +181,7 @@ class OuraApiClient:
                 current_start = current_end + timedelta(days=1)
             result: dict[str, Any] = {"data": all_data, "coverage_start": heartrate_coverage}
             if had_outage:
-                result[_HEARTRATE_FAILED_MARKER] = True
+                result[_PARTIAL_FETCH_MARKER] = True
             return result
 
         params = {
@@ -198,7 +198,7 @@ class OuraApiClient:
             raise
         except Exception as err:
             _LOGGER.debug("Heart rate endpoint failed: %s", err)
-            return {"data": [], _HEARTRATE_FAILED_MARKER: True}
+            return {"data": [], _PARTIAL_FETCH_MARKER: True}
 
     async def _async_get_sleep_detail(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get detailed sleep data including HRV.
@@ -374,6 +374,8 @@ class OuraApiClient:
         """Get every ring battery sample of the range, or the newest sample when the ring has not synced in it.
 
         The 6 hours before coverage start show whether a charge was already running then.
+        A failed 30-day window loses only its samples; ``failed_until`` is the end of
+        the latest failed window.
         """
         url = f"{API_BASE_URL}/ring_battery_level"
         coverage = self._local_start(start_date)
@@ -381,7 +383,7 @@ class OuraApiClient:
         # 30 days to a local time across a DST change gives 30 days and 1 hour.
         window_start = (coverage - _BATTERY_LEAD).astimezone(UTC)
         end = self._local_start(end_date).astimezone(UTC)
-        result: dict[str, Any] = {"data": []}
+        result: dict[str, Any] = {"data": [], "coverage_start": coverage}
         try:
             while window_start < end:
                 window_end = min(window_start + _BATTERY_MAX_RANGE, end)
@@ -389,15 +391,25 @@ class OuraApiClient:
                     "start_datetime": _utc_param(window_start),
                     "end_datetime": _utc_param(window_end),
                 }
-                result["data"].extend((await self._async_get_range(url, params))["data"])
+                try:
+                    result["data"].extend((await self._async_get_range(url, params))["data"])
+                except OAuth2TokenRequestReauthError:
+                    raise
+                except Exception as err:
+                    if isinstance(err, ClientResponseError) and err.status in (401, 403, 404):
+                        raise
+                    _LOGGER.warning(
+                        "Failed to fetch ring battery data for %s to %s: %s", window_start, window_end, err
+                    )
+                    result[_PARTIAL_FETCH_MARKER] = True
+                    result["failed_until"] = window_end
                 window_start = window_end
-            if not result["data"]:
+            if not result["data"] and "failed_until" not in result:
                 result["data"] = (await self._async_get(url, {"latest": "true"})).get("data", [])
         except ClientResponseError as err:
             if err.status in (401, 403, 404):
                 return {"data": []}
             raise
-        result["coverage_start"] = coverage
         return result
 
     async def _async_get_ring_configuration(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:

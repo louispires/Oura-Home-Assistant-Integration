@@ -1,5 +1,5 @@
 """Tests for ring battery level and ring configuration functionality."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -364,6 +364,59 @@ class TestRingBatteryApiMethod:
         assert all(end - start <= timedelta(days=30) for start, end in windows)
         assert all(a[1] == b[0] for a, b in zip(windows, windows[1:]))
         assert len(result["data"]) == len(windows) == 4
+
+    @staticmethod
+    def _client_with_windows(second_window):
+        """A 90-day range in UTC with its 6-hour lead: four windows, the second answered by ``second_window``."""
+        from custom_components.oura.api import OuraApiClient
+
+        hass = MagicMock()
+        hass.config.time_zone = "UTC"
+        client = OuraApiClient(hass, MagicMock(), MagicMock())
+        calls = 0
+
+        async def get(url, params):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise second_window
+            return {"data": [{"level": calls}]}
+
+        client._async_get = AsyncMock(side_effect=get)
+        return client
+
+    @pytest.mark.anyio
+    async def test_a_failed_window_loses_only_its_samples(self):
+        from aiohttp import ClientResponseError
+
+        client = self._client_with_windows(ClientResponseError(MagicMock(), (), status=500))
+
+        result = await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30))
+
+        assert [s["level"] for s in result["data"]] == [1, 3, 4]
+        assert result["_partial_fetch"] is True
+        second_window_start = datetime(2026, 9, 1, tzinfo=UTC) - timedelta(hours=6) + timedelta(days=30)
+        assert result["failed_until"] == second_window_start + timedelta(days=30)
+        assert result["coverage_start"] == datetime(2026, 9, 1, tzinfo=UTC)
+
+    @pytest.mark.anyio
+    async def test_a_401_in_any_window_empties_the_endpoint(self):
+        from aiohttp import ClientResponseError
+
+        client = self._client_with_windows(ClientResponseError(MagicMock(), (), status=401))
+
+        assert await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30)) == {"data": []}
+
+    @pytest.mark.anyio
+    async def test_a_rejected_token_in_a_window_still_raises(self):
+        from homeassistant.helpers.config_entry_oauth2_flow import OAuth2TokenRequestReauthError
+
+        client = self._client_with_windows(
+            OAuth2TokenRequestReauthError(domain="oura", request_info=MagicMock(), history=(), status=400)
+        )
+
+        with pytest.raises(OAuth2TokenRequestReauthError):
+            await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30))
 
     @pytest.mark.anyio
     async def test_returns_empty_on_401(self):
