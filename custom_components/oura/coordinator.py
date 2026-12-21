@@ -113,7 +113,7 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The recorder may be slow; the poll must not wait for it.
             self.entry.async_create_background_task(
                 self.hass,
-                self._async_import_history(data),
+                self._async_import_history(data, reconcile=should_reconcile),
                 "oura_history_import",
                 eager_start=False,
             )
@@ -176,7 +176,7 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception as stats_err:
                 _LOGGER.error("Failed to import statistics: %s", stats_err)
                 raise
-            await self._async_import_history(historical_data)
+            await self._async_import_history(historical_data, reconcile=False)
 
             self.historical_data_loaded = True
         except Exception as err:
@@ -200,17 +200,23 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.info("Reconciling statistics over last %d days...", days)
         data = await self.api_client.async_get_data(days_back=days)
         await async_import_statistics(self.hass, data, self.entry)
-        await self._async_import_history(data)
+        await self._async_import_history(data, reconcile=True)
         self._last_reconcile_day = dt_util.now().date()
         await self._async_update_lifetime(data, {})
         self._publish_lifetime()
         _LOGGER.info("Statistics reconciliation complete")
 
-    async def _async_import_history(self, data: dict[str, Any]) -> None:
-        """Write intraday history; a failure must not cost the poll its data."""
+    async def _async_import_history(self, data: dict[str, Any], *, reconcile: bool) -> None:
+        """Write intraday history; a failure must not cost the poll its data.
+
+        A reconcile rewrites every hour of its window, also hours the database
+        holds differently from the last write.
+        """
         try:
             history = await self.hass.async_add_executor_job(build_history, data, dt_util.utcnow())
             async with self._history_lock:
+                if reconcile:
+                    self.history.clear()
                 await self.history.async_write(history)
         except Exception as err:
             _LOGGER.warning("Intraday history import failed (will retry next poll): %s", err)

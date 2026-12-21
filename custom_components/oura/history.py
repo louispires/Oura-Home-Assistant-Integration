@@ -293,6 +293,10 @@ class OuraHourlyHistory:
         # Rows as last sent per series, limited to the hours the last write covered.
         self._written: dict[str, dict[datetime, tuple[float, ...]]] = {}
 
+    def clear(self) -> None:
+        """Forget the rows sent: the next write sends every hour, with sums based on the database."""
+        self._written.clear()
+
     async def async_write(self, history: OuraHistory) -> None:
         """Send the hours of ``history`` that differ from the last write to the recorder."""
         for mean in history.means:

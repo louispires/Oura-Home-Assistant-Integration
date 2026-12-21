@@ -152,6 +152,25 @@ async def test_unchanged_hours_are_not_sent_again(hass, sent):
 
 
 @pytest.mark.anyio
+async def test_a_cleared_writer_rewrites_every_hour_the_database_holds_differently(hass, sent):
+    writer = OuraHourlyHistory(hass, ENTRY)
+    night = _sleep(NIGHT, "2026-12-17T00:00:00+00:00")
+    await _write(hass, writer, night, "2026-12-17T04:00:00+00:00")
+    # Another writer changed an hour behind this writer's back.
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), _sleep(CORRECTED, "2026-12-17T00:00:00+00:00"),
+                 "2026-12-17T04:00:00+00:00")
+    await _write(hass, writer, night, "2026-12-17T04:00:00+00:00")
+    assert len(sent["deep_sleep"]) == 2
+
+    writer.clear()
+    await _write(hass, writer, night, "2026-12-17T04:00:00+00:00")
+
+    assert len(sent["deep_sleep"][2]) == 4
+    rows = await _rows(hass, "deep_sleep", {"state", "sum"})
+    assert [(r["state"], r["sum"]) for r in rows.values()] == [(30, 30), (30, 60), (0, 60), (0, 60)]
+
+
+@pytest.mark.anyio
 async def test_a_re_added_account_continues_the_sum_chain_from_the_database(hass):
     await _write(
         hass, OuraHourlyHistory(hass, ENTRY), _sleep(NIGHT, "2026-12-16T00:00:00+00:00"),

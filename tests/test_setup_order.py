@@ -239,10 +239,27 @@ async def test_history_is_built_off_the_event_loop(mock_hass, mock_config_entry,
         return MagicMock(events=[], event_coverage={})
 
     with patch("custom_components.oura.coordinator.build_history", side_effect=build):
-        await coordinator._async_import_history(mock_oura_api_data)
+        await coordinator._async_import_history(mock_oura_api_data, reconcile=False)
 
     assert threads and threads[0] != threading.get_ident()
     coordinator.history.async_write.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_only_a_reconcile_import_rewrites_every_hour(mock_hass, mock_config_entry, mock_oura_api_data):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    calls = MagicMock()
+    calls.attach_mock(coordinator.history.clear, "clear")
+    calls.attach_mock(coordinator.history.async_write, "write")
+
+    await coordinator._async_update_data()
+    await _background_done(coordinator)
+    assert [c[0] for c in calls.mock_calls] == ["write"]
+
+    with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()):
+        await coordinator.async_reconcile_statistics(7)
+    assert [c[0] for c in calls.mock_calls] == ["write", "clear", "write"]
 
 
 @pytest.mark.anyio
