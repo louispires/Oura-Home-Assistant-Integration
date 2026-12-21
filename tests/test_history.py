@@ -98,6 +98,30 @@ def test_sleep_hrv_skips_nulls_and_stages_count_from_coverage_with_zero_hours():
     assert _series(history, "light_sleep").hours[_at("2026-12-16T23:00:00+00:00")] == 5
 
 
+def test_rejected_sleep_adds_no_stage_minutes_or_hrv():
+    """The user marked the "rest" record as not sleep; the night beside it still counts."""
+    rejected = {
+        "id": "r1", "type": "rest", "day": "2026-12-17",
+        "bedtime_start": "2026-12-17T14:00:00+00:00", "bedtime_end": "2026-12-17T15:00:00+00:00",
+        "hrv": {"interval": 300.0, "timestamp": "2026-12-17T14:00:00+00:00", "items": [40.0] * 12},
+        "sleep_phase_5_min": "1" * 12,
+    }
+    night = {
+        "id": "s1", "type": "long_sleep", "day": "2026-12-17",
+        "bedtime_start": "2026-12-17T02:00:00+00:00", "bedtime_end": "2026-12-17T03:00:00+00:00",
+        "hrv": {"interval": 300.0, "timestamp": "2026-12-17T02:00:00+00:00", "items": [50.0] * 12},
+        "sleep_phase_5_min": "1" * 12,
+    }
+    data = {"sleep_detail": {"coverage_start": _at("2026-12-17T00:00:00+00:00"), "data": [rejected, night]}}
+
+    history = build_history(data, now=_at("2026-12-17T16:00:00+00:00"))
+
+    deep = _series(history, "deep_sleep").hours
+    assert deep[_at("2026-12-17T14:00:00+00:00")] == 0
+    assert deep[_at("2026-12-17T02:00:00+00:00")] == 60
+    assert _series(history, "sleep_hrv").hours == {_at("2026-12-17T02:00:00+00:00"): (50.0, 50.0, 50.0)}
+
+
 def test_met_counts_only_synced_minutes():
     """Oura pads met to 1440 items; only minutes inside the class_5_min slots are synced."""
     record = {

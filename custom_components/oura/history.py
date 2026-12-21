@@ -20,7 +20,7 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import CoreState, HomeAssistant
 
 from .const import DOMAIN
-from .statistics import _get_baseline_sum, _get_unit_class
+from .statistics import _VALID_SLEEP_TYPES, _get_baseline_sum, _get_unit_class
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ def _sleep(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     coverage = data.get("coverage_start")
     if coverage is None:
         return
-    records = [r for r in _records(data) if r.get("type") != "deleted"]
+    records = [r for r in _records(data) if r.get("type") in _VALID_SLEEP_TYPES]
     history.means.append(_mean("sleep_hrv", coverage, now, _series_points(records, "hrv")))
 
     stages = {series: dict.fromkeys(_covered_hours(coverage, now), 0.0) for series in SLEEP_PHASES.values()}
