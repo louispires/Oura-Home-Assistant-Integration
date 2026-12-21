@@ -235,3 +235,5 @@ External statistics, one row per hour (UTC), with no entity. Pick them by name i
 | Oura Non-Wear | `_non_wear` | min | minutes of ring-off periods (sum) |
 
 Use `stat_types: change` for the minute series, `mean`, `min` and `max` for the others.
+
+The minute series read 0 for hours the ring has not synced yet. A later update or the daily reconcile corrects them once Oura has the data.
