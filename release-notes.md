@@ -1,15 +1,15 @@
-﻿# Oura Ring v2 Integration (unreleased)
+﻿# Oura Ring v2 Integration v2.13.0
 
-## ✨ NEW — intraday history
+## ✨ NEW IN v2.13.0 — intraday history ([#93](https://github.com/louispires/Oura-Home-Assistant-Integration/issues/93))
 
 ### Hourly statistics
 
-- **Added**: Oura's intraday data as hourly long-term statistics: heart rate, sleep HRV, MET and ring battery (mean, min, max), and minutes of deep, light and REM sleep, awake time, charging and non-wear per hour. They are external statistics named `Oura … (<account>)` (ids `oura:<Oura user id>_<series>`), without entities. Pick them in the History panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. See [Intraday History](docs/SENSORS.md#intraday-history).
+- **Added**: Oura's intraday data as hourly long-term statistics: heart rate, sleep HRV, MET and ring battery (mean, min, max), and minutes of deep, light and REM sleep, awake time, charging and non-wear per hour. They are external statistics named `Oura … (<account>)` (ids `oura:<Oura user id>_<series>`), without entities. Pick them in the History panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. See [Intraday History](https://github.com/louispires/Oura-Home-Assistant-Integration/blob/main/docs/SENSORS.md#intraday-history).
 - Every update writes the hours its fetch covers, so hours Oura syncs late are corrected by the next update, the daily reconcile or `oura.reconcile_statistics`. The first setup imports the configured historical months.
 
 ### History calendar
 
-- **Added**: `calendar.oura_ring_history`, a history view with the exact start and end of sleep periods, charging sessions, ring-off periods, workouts, mindfulness sessions, rest mode and tags. It is **disabled by default**; enable it on the Oura Ring device page. Events are kept in Home Assistant for a year, so opening the calendar makes no Oura request. See [History calendar](docs/SENSORS.md#history-calendar).
+- **Added**: `calendar.oura_ring_history`, a history view with the exact start and end of sleep periods, charging sessions, ring-off periods, workouts, mindfulness sessions, rest mode and tags. It is **disabled by default**; enable it on the Oura Ring device page. Events are kept in Home Assistant for a year, so opening the calendar makes no Oura request. See [History calendar](https://github.com/louispires/Oura-Home-Assistant-Integration/blob/main/docs/SENSORS.md#history-calendar).
 
 ### Ring battery
 
@@ -18,6 +18,17 @@
 ## ⚠️ UPGRADE NOTES
 
 - Existing installs get the new history from the next update on. To fill earlier days, run `oura.reconcile_statistics` with `days` set to how far back you want it.
+- Existing sensors, their statistics and the Lifetime counters are unchanged. The minimum Home Assistant version stays 2026.3.0.
+
+## 🧪 TESTING & VALIDATION
+
+- ✅ 312 automated tests passing (up from 247), including eight against a real Home Assistant recorder: hourly means, one unbroken sum chain when an hour is corrected, no resend of unchanged hours, a re-added account continuing its series, separate series per account, and charging events merged across re-imports.
+- ✅ Run with a real ring on Home Assistant 2026.12.2: heart rate, MET and battery hours matched the raw API payloads for a full day, all six minute series continued over 2,176 hourly rows without a break, and over a week the calendar had every sleep period and workout with Oura's start and end.
+- ✅ hassfest and HACS validation pass.
+
+Thanks to [@juanibiapina](https://github.com/juanibiapina) for the proposal in #93, both pull requests, and the live-ring testing.
+
+**Full changes**: [#94](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/94), [#95](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/95)
 
 # Oura Ring v2 Integration v2.12.1
 

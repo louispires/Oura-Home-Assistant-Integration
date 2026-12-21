@@ -137,9 +137,9 @@ docker compose -f docker-compose.test.yml run --rm test pytest tests/test_sensor
 
 ## Version Information
 
-- **Integration Version**: 2.12.1
+- **Integration Version**: 2.13.0
 - **Minimum Home Assistant**: 2026.3.0
-- **Test Suite Status**: 247 passing tests (latest full Docker run)
+- **Test Suite Status**: 312 passing tests (latest full Docker run)
 - **API Version**: Oura v2 (OpenAPI spec 1.43)
 
 ## Support
