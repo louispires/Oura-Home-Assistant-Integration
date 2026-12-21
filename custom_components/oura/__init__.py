@@ -146,7 +146,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
         # A reload reads the event file right away; a delayed save would land after it.
-        await coordinator.async_flush_events()
+        await coordinator.events.async_close()
         # Remove the domain service once the last entry is gone.
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_RECONCILE_STATISTICS)

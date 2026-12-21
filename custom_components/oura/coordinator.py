@@ -282,15 +282,6 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 refreshed.append(event)
         return refreshed, removed
 
-    async def async_flush_events(self) -> None:
-        """Write pending history events now.
-
-        Under the import lock, so no import merges between this write and the
-        entry unload cancelling the imports still queued.
-        """
-        async with self._history_lock:
-            await self.events.async_flush()
-
     async def async_initialize_lifetime(self, days: int) -> None:
         """Load the lifetime counters' history once (installs from before the counters)."""
         if await self._async_try_initialize_lifetime(days):

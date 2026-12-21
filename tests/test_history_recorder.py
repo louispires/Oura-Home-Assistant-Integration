@@ -258,7 +258,7 @@ async def test_reimport_with_more_samples_merges_charging_events(hass):
     charging = await _rows(hass, "charging", {"state"})
     assert charging[_at("2026-12-17T08:00:00+00:00")]["state"] == 20
 
-    await coordinator.async_flush_events()
+    await coordinator.events.async_close()
     restarted = OuraEventStore(hass, ENTRY.entry_id)
     await restarted.async_load()
     assert restarted.events(*window) == coordinator.events.events(*window)

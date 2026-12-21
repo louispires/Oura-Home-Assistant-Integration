@@ -10,11 +10,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientError
 import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from custom_components.oura import async_remove_entry, async_unload_entry
 from custom_components.oura.calendar import OuraHistoryCalendar
+from custom_components.oura.const import DOMAIN
 from custom_components.oura.coordinator import OuraDataUpdateCoordinator
 from custom_components.oura.history import OuraEvent, OuraEventStore
 
@@ -41,6 +44,12 @@ def _file(hass) -> Path:
 
 def _stored_uids(hass) -> set[str]:
     return set(json.loads(_file(hass).read_text())["data"]["events"])
+
+
+async def _write_pending_saves(hass) -> None:
+    """Home Assistant writes delayed saves at the latest when it stops."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
 
 
 def _ongoing_uids(store: OuraEventStore) -> set[str]:
@@ -79,7 +88,7 @@ async def test_old_events_are_dropped_on_load_and_merge(hass):
 
 
 @pytest.mark.anyio
-async def test_a_merge_saves_later_and_an_unload_flush_writes_it_once(hass):
+async def test_a_merge_saves_later_and_closing_writes_it_once(hass):
     store = OuraEventStore(hass, ENTRY_ID)
     writes = 0
     write = Store._async_handle_write_data
@@ -94,11 +103,44 @@ async def test_a_merge_saves_later_and_an_unload_flush_writes_it_once(hass):
         await asyncio.sleep(0)
         assert not _file(hass).exists()
 
-        await store.async_flush()
-        await store.async_flush()
+        await store.async_close()
+        await store.async_close()
 
     assert writes == 1
     assert _stored_uids(hass) == {"w1"}
+
+
+@pytest.mark.anyio
+async def test_unload_does_not_wait_for_a_running_import_and_ignores_its_merge(hass):
+    store = OuraEventStore(hass, ENTRY_ID)
+    coordinator = _coordinator(hass, store, lambda uid: None)
+    entry = MagicMock(entry_id=ENTRY_ID)
+    manager = MagicMock(
+        data={DOMAIN: {ENTRY_ID: coordinator}},
+        config_entries=MagicMock(async_unload_platforms=AsyncMock(return_value=True)),
+    )
+    await coordinator._history_lock.acquire()
+
+    assert await asyncio.wait_for(async_unload_entry(manager, entry), timeout=1)
+
+    store.async_merge([_event("w1", dt_util.utcnow() - timedelta(hours=3))], {})
+    await _write_pending_saves(hass)
+    assert store.events(dt_util.utcnow() - timedelta(days=1), dt_util.utcnow()) == []
+    assert not _file(hass).exists()
+
+
+@pytest.mark.anyio
+async def test_a_merge_after_the_entry_is_removed_does_not_recreate_its_file(hass):
+    store = OuraEventStore(hass, ENTRY_ID)
+    store.async_merge([_event("w1", dt_util.utcnow() - timedelta(hours=3))], {})
+    await store.async_close()
+    assert _file(hass).exists()
+
+    await async_remove_entry(hass, MagicMock(entry_id=ENTRY_ID))
+    store.async_merge([_event("w2", dt_util.utcnow() - timedelta(hours=2))], {})
+    await _write_pending_saves(hass)
+
+    assert not _file(hass).exists()
 
 
 @pytest.mark.anyio

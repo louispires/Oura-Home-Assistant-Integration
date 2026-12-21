@@ -465,6 +465,7 @@ class OuraEventStore:
         self._events: dict[str, OuraEvent] = {}
         self._listeners: list[CALLBACK_TYPE] = []
         self._save_pending = False
+        self._closed = False
 
     async def async_load(self) -> None:
         stored = await self._store.async_load() or {}
@@ -507,6 +508,8 @@ class OuraEventStore:
         removed: Iterable[str] = (),
     ) -> None:
         """Upsert ``events``, drop ``removed`` and stored events of a covered kind the fresh data no longer has."""
+        if self._closed:
+            return
         now = dt_util.utcnow()
         fresh = {event.uid: event for event in events if not _expired(event, now)}
         removed = set(removed)
@@ -526,8 +529,13 @@ class OuraEventStore:
         for listener in list(self._listeners):
             listener()
 
-    async def async_flush(self) -> None:
-        """Write a pending delayed save now, before a reloaded entry reads the file."""
+    async def async_close(self) -> None:
+        """Ignore later merges and write a pending save now, before a reloaded entry reads the file.
+
+        An import still running after unload would otherwise overwrite the
+        reloaded entry's file, or re-create the file of a removed entry.
+        """
+        self._closed = True
         if self._save_pending:
             await self._store.async_save(self._data_to_save())
 
