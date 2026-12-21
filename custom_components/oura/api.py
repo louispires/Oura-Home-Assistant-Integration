@@ -302,31 +302,11 @@ class OuraApiClient:
 
     async def _async_get_workout(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get workout data."""
-        url = f"{API_BASE_URL}/workout"
-        params = {
-            "start_date": start_date.isoformat(),
-            "end_date": end_date.isoformat(),
-        }
-        try:
-            return await self._async_get_range(url, params)
-        except ClientResponseError as err:
-            if err.status in (401, 403):
-                return {"data": []}
-            raise
+        return await self._async_get_optional_day_range("workout", start_date, end_date)
 
     async def _async_get_session(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get session data."""
-        url = f"{API_BASE_URL}/session"
-        params = {
-            "start_date": start_date.isoformat(),
-            "end_date": end_date.isoformat(),
-        }
-        try:
-            return await self._async_get_range(url, params)
-        except ClientResponseError as err:
-            if err.status in (401, 403):
-                return {"data": []}
-            raise
+        return await self._async_get_optional_day_range("session", start_date, end_date)
 
     async def _async_get_tag(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get tag data."""
@@ -344,31 +324,11 @@ class OuraApiClient:
 
     async def _async_get_enhanced_tag(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get enhanced tag data."""
-        url = f"{API_BASE_URL}/enhanced_tag"
-        params = {
-            "start_date": start_date.isoformat(),
-            "end_date": end_date.isoformat(),
-        }
-        try:
-            return await self._async_get_range(url, params)
-        except ClientResponseError as err:
-            if err.status in (401, 403):
-                return {"data": []}
-            raise
+        return await self._async_get_optional_day_range("enhanced_tag", start_date, end_date, day_key="start_day")
 
     async def _async_get_rest_mode(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get rest mode period data."""
-        url = f"{API_BASE_URL}/rest_mode_period"
-        params = {
-            "start_date": start_date.isoformat(),
-            "end_date": end_date.isoformat(),
-        }
-        try:
-            return await self._async_get_range(url, params)
-        except ClientResponseError as err:
-            if err.status in (401, 403):
-                return {"data": []}
-            raise
+        return await self._async_get_optional_day_range("rest_mode_period", start_date, end_date, day_key="start_day")
 
     async def _async_get_ring_battery_level(self, start_date: datetime.date, end_date: datetime.date) -> dict[str, Any]:
         """Get every ring battery sample of the range, or the newest sample when the ring has not synced in it.
@@ -456,6 +416,26 @@ class OuraApiClient:
             (data if (record.get(day_key) or "") >= start_iso else lead).append(record)
         return {"data": data, "lead": lead, "coverage_start": self._local_start(start_date)}
 
+    async def _async_get_optional_day_range(
+        self, path: str, start_date: date, end_date: date, day_key: str = "day"
+    ) -> dict[str, Any]:
+        """Fetch a day-filtered endpoint the user's membership may not include."""
+        try:
+            return await self._async_get_day_range(path, start_date, end_date, day_key)
+        except ClientResponseError as err:
+            if err.status in (401, 403):
+                return {"data": []}
+            raise
+
+    async def async_get_rest_mode_period(self, document_id: str) -> dict[str, Any] | None:
+        """Get one rest mode period by id, or None when Oura no longer has it."""
+        try:
+            return await self._async_get(f"{API_BASE_URL}/rest_mode_period/{document_id}")
+        except ClientResponseError as err:
+            if err.status == 404:
+                return None
+            raise
+
     async def _async_get_range(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         """Fetch a date-range endpoint across all pages.
 
@@ -524,7 +504,10 @@ class OuraApiClient:
         except ClientResponseError as err:
             # 401/403 are handled gracefully by callers for optional features; 429 is
             # retried once by _async_get. Logging those here would be noise, not signal.
-            if err.status not in (401, 403, 429):
+            # Callers expect a 404 for a deleted document or a ring without battery data.
+            if err.status == 404:
+                _LOGGER.debug("Not found fetching %s: %s", url, err)
+            elif err.status not in (401, 403, 429):
                 _LOGGER.error("Error fetching data from %s: %s", url, err)
             raise
         except (TypeError, KeyError) as err:

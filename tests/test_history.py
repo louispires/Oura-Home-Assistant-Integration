@@ -1,4 +1,4 @@
-"""Hourly series derived from Oura payloads."""
+"""Hourly series and calendar events derived from Oura payloads."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -18,6 +18,10 @@ def _at(text: str) -> datetime:
 
 def _series(history, name):
     return next(s for s in [*history.means, *history.sums] if s.series == name)
+
+
+def _events(history, kind):
+    return [e for e in history.events if e.kind == kind]
 
 
 def _battery(*samples, coverage="2026-12-17T00:00:00+01:00"):
@@ -347,3 +351,201 @@ async def test_sleep_of_the_lead_day_after_coverage_counts_and_stays_out_of_the_
     assert sleep["lead"] == [nap]
     assert _series(history, "deep_sleep").hours[_at("2026-12-17T00:00:00+00:00")] == 60
     assert _series(history, "light_sleep").hours[_at("2026-12-17T03:00:00+00:00")] == 60
+
+
+def test_sleep_event_carries_exact_times():
+    sleep = {
+        "id": "sleep-1",
+        "type": "long_sleep",
+        "day": "2026-12-17",
+        "bedtime_start": "2026-12-16T22:00:00.000+01:00",
+        "bedtime_end": "2026-12-17T06:30:00.000+01:00",
+        "sleep_phase_5_min": "4421",
+        "total_sleep_duration": 27000,
+        "deep_sleep_duration": 3000,
+        "efficiency": 88,
+    }
+    data = {"sleep_detail": {"coverage_start": _at("2026-12-17T00:00:00+01:00"), "data": [sleep]}}
+
+    [event] = _events(build_history(data, now=NOW), "sleep")
+
+    assert (event.uid, event.start, event.end) == (
+        "sleep-1",
+        _at("2026-12-16T22:00:00+01:00"),
+        _at("2026-12-17T06:30:00+01:00"),
+    )
+    assert event.summary == "Sleep"
+    assert "Deep 50 min" in event.description
+
+
+def test_rejected_sleep_is_no_event():
+    rejected = {"id": "r1", "type": "rest", "day": "2026-12-17",
+                "bedtime_start": "2026-12-17T14:00:00+00:00", "bedtime_end": "2026-12-17T15:00:00+00:00",
+                "sleep_phase_5_min": "1" * 12}
+    data = {"sleep_detail": {"coverage_start": _at("2026-12-17T00:00:00+00:00"), "data": [rejected]}}
+
+    assert _events(build_history(data, now=NOW), "sleep") == []
+
+
+def test_charging_session_event_spans_the_charging_flicker_to_the_charger_exit():
+    [event] = _events(build_history(_battery(*CHARGE_WITH_FLICKER), now=NOW), "charging")
+
+    assert (event.start, event.end) == (
+        _at("2026-12-17T08:05:10+00:00"),
+        _at("2026-12-17T08:20:10+00:00"),
+    )
+    assert event.description == "Battery 50 % to 70 %"
+
+
+def test_charger_gaps_under_two_minutes_join_events_and_longer_gaps_split_them():
+    history = build_history(
+        _battery(
+            ("2026-12-17T08:00:00Z", False, False, 40),
+            ("2026-12-17T08:10:00Z", True, True, 41),
+            ("2026-12-17T08:20:00Z", False, False, 50),
+            ("2026-12-17T08:21:00Z", True, True, 51),
+            ("2026-12-17T08:30:00Z", False, False, 60),
+            ("2026-12-17T08:40:00Z", True, True, 61),
+            ("2026-12-17T08:50:00Z", False, False, 70),
+        ),
+        now=NOW,
+    )
+
+    assert [(e.start, e.end) for e in _events(history, "charging")] == [
+        (_at("2026-12-17T08:10:00+00:00"), _at("2026-12-17T08:30:00+00:00")),
+        (_at("2026-12-17T08:40:00+00:00"), _at("2026-12-17T08:50:00+00:00")),
+    ]
+
+
+def test_lone_charging_sample_without_charger_is_no_event():
+    history = build_history(
+        _battery(
+            ("2026-12-16T15:20:00Z", False, False, 70),
+            ("2026-12-16T15:30:00Z", True, False, 70),
+            ("2026-12-16T15:30:10Z", False, False, 70),
+            coverage="2026-12-16T00:00:00+01:00",
+        ),
+        now=NOW,
+    )
+
+    assert _events(history, "charging") == []
+
+
+def test_charge_that_began_in_the_lead_before_coverage_is_no_event():
+    history = build_history(
+        _battery(
+            ("2026-12-16T23:50:00Z", True, True, 50),
+            ("2026-12-17T00:40:00Z", False, False, 90),
+            coverage="2026-12-17T00:00:00+00:00",
+        ),
+        now=NOW,
+    )
+
+    assert _events(history, "charging") == []
+
+
+def test_charge_after_coverage_without_lead_samples_is_an_event():
+    """A flat ring sends no samples until it is in the charger: its first sample is the real start."""
+    history = build_history(
+        _battery(
+            ("2026-12-17T07:00:00Z", True, True, 0),
+            ("2026-12-17T08:00:00Z", False, False, 60),
+            coverage="2026-12-17T00:00:00+00:00",
+        ),
+        now=NOW,
+    )
+
+    [event] = _events(history, "charging")
+    assert (event.start, event.end) == (_at("2026-12-17T07:00:00+00:00"), _at("2026-12-17T08:00:00+00:00"))
+
+
+def test_still_in_charger_ends_at_last_sample():
+    history = build_history(
+        _battery(
+            ("2026-12-17T10:00:00Z", False, False, 30),
+            ("2026-12-17T10:20:00Z", True, True, 31),
+            ("2026-12-17T10:50:00Z", True, True, 60),
+        ),
+        now=NOW,
+    )
+
+    [event] = _events(history, "charging")
+    assert event.end == _at("2026-12-17T10:50:00+00:00")
+
+
+def test_ring_off_events_need_ten_minutes_and_a_known_start():
+    """A run open at the first slot has no known start; a lone slot is under 10 minutes."""
+    day1 = "0" * 3 + "1" * 280 + "0" + "1" * 2 + "00"
+    day2 = "000" + "1" * 10 + "0" + "1" * 5
+    data = {
+        "activity": {
+            "coverage_start": _at("2026-12-15T04:00:00+01:00"),
+            "data": [_activity_day("2026-12-16", day2), _activity_day("2026-12-15", day1)],
+        }
+    }
+
+    [event] = _events(build_history(data, now=_at("2026-12-17T00:00:00+00:00")), "ring_off")
+
+    assert (event.start, event.end) == (
+        _at("2026-12-16T02:50:00+00:00"),
+        _at("2026-12-16T03:15:00+00:00"),
+    )
+
+
+def test_records_become_events():
+    coverage = _at("2026-12-17T00:00:00+01:00")
+    data = {
+        "workout": {"coverage_start": coverage, "data": [{
+            "id": "w1", "activity": "walking", "calories": 120.4, "distance": 2500.0,
+            "intensity": "moderate", "day": "2026-12-17",
+            "start_datetime": "2026-12-17T17:00:00.000+01:00",
+            "end_datetime": "2026-12-17T17:30:00.000+01:00"}]},
+        "session": {"coverage_start": coverage, "data": [{
+            "id": "m1", "type": "meditation", "day": "2026-12-17",
+            "start_datetime": "2026-12-17T08:00:00+01:00",
+            "end_datetime": "2026-12-17T08:10:00+01:00"}]},
+        "rest_mode": {"coverage_start": coverage, "data": [{
+            "id": "r1", "start_day": "2026-12-17",
+            "start_time": "2026-12-17T01:00:00+01:00", "end_time": None}]},
+        "enhanced_tag": {"coverage_start": coverage, "data": [{
+            "id": "t1", "tag_type_code": "tag_generic_caffeine", "custom_name": None,
+            "comment": "espresso", "start_day": "2026-12-17",
+            "start_time": "2026-12-17T09:00:00+01:00", "end_time": None}]},
+    }
+
+    history = build_history(data, now=NOW)
+
+    by_kind = {e.kind: e for e in history.events}
+    assert (by_kind["workout"].summary, by_kind["workout"].start, by_kind["workout"].end) == (
+        "Walking", _at("2026-12-17T17:00:00+01:00"), _at("2026-12-17T17:30:00+01:00"))
+    assert "120 kcal" in by_kind["workout"].description
+    assert by_kind["session"].summary == "Meditation"
+    assert by_kind["rest_mode"].ongoing
+    assert by_kind["tag"].summary == "Caffeine"
+    assert by_kind["tag"].description == "espresso"
+    assert by_kind["tag"].end - by_kind["tag"].start == timedelta(minutes=1)
+    assert not by_kind["tag"].ongoing
+    assert history.event_coverage == {
+        "workout": coverage, "session": coverage, "rest_mode": coverage, "tag": coverage,
+    }
+
+
+def _new_york_workout(uid: str, day: str, start: datetime) -> dict:
+    return {"id": uid, "activity": "walking", "intensity": "easy", "day": day,
+            "start_datetime": start.isoformat(),
+            "end_datetime": (start + timedelta(minutes=30)).isoformat()}
+
+
+@pytest.mark.anyio
+async def test_lead_day_workouts_keep_the_first_hours_of_the_window_in_the_calendar():
+    """The Berlin window starts at 23:00Z; New York's day before runs until 05:00Z."""
+    late = _new_york_workout("late", "2026-12-16", datetime(2026, 12, 16, 20, tzinfo=NEW_YORK))  # 01:00Z
+    early = _new_york_workout("early", "2026-12-16", datetime(2026, 12, 16, 9, tzinfo=NEW_YORK))  # 14:00Z
+    client = _berlin_client([early, late])
+
+    workout = await client._async_get_workout(date(2026, 12, 17), date(2026, 12, 18))
+    history = build_history({"workout": workout}, now=_at("2026-12-17T10:00:00+00:00"))
+
+    assert workout["data"] == []
+    assert [e.uid for e in _events(history, "workout")] == ["early", "late"]
+    assert history.event_coverage["workout"] == _at("2026-12-16T23:00:00+00:00")

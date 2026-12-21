@@ -41,6 +41,9 @@
     }
   },
   "entity": {
+    "calendar": {
+      "history": {"name": "Verlauf"}
+    },
     "binary_sensor": {
       "rest_mode": {"name": "Ruhemodus"},
       "ring_charging": {"name": "Ring wird geladen"}

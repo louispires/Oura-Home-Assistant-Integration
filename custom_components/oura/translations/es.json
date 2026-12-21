@@ -42,6 +42,9 @@
     }
   },
   "entity": {
+    "calendar": {
+      "history": {"name": "Historial"}
+    },
     "binary_sensor": {
       "rest_mode": {"name": "Modo de descanso"},
       "ring_charging": {"name": "Anillo cargando"}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,6 +27,7 @@ def _make_coordinator(lifetime_initialized: bool = True) -> MagicMock:
     coordinator.async_load_historical_data = AsyncMock()
     coordinator.async_initialize_lifetime = MagicMock(return_value="lifetime_init")
     coordinator.lifetime.async_load = AsyncMock()
+    coordinator.events.async_load = AsyncMock()
     coordinator.lifetime.initialized = lifetime_initialized
     return coordinator
 
@@ -133,6 +135,7 @@ def _bare_coordinator(mock_hass, mock_config_entry, api_data) -> OuraDataUpdateC
     coordinator.lifetime = MagicMock(initialized=False)
     coordinator._lifetime_retry_days = None
     coordinator.history = MagicMock(async_write=AsyncMock())
+    coordinator.events = MagicMock(ongoing=MagicMock(return_value=[]))
     coordinator._history_lock = asyncio.Lock()
     coordinator._pending_history = None
     coordinator._history_task = None
@@ -143,6 +146,11 @@ def _bare_coordinator(mock_hass, mock_config_entry, api_data) -> OuraDataUpdateC
         side_effect=lambda target, *args: asyncio.get_running_loop().run_in_executor(None, target, *args)
     )
     return coordinator
+
+
+def _payload_history(data, now) -> SimpleNamespace:
+    """Stand-in for build_history: the payload it was built from, without events."""
+    return SimpleNamespace(payload=data, events=[], event_coverage={})
 
 
 async def _background_done(coordinator) -> None:
@@ -220,14 +228,14 @@ async def test_poll_imports_intraday_history_from_the_widest_fetch(
     coordinator.api_client.async_get_data = AsyncMock(side_effect=[wide_data, mock_oura_api_data])
 
     with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()), \
-         patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+         patch("custom_components.oura.coordinator.build_history", side_effect=_payload_history):
         await coordinator._async_update_data()
         await _background_done(coordinator)
         coordinator.api_client.async_get_data = AsyncMock(return_value=mock_oura_api_data)
         await coordinator._async_update_data()
         await _background_done(coordinator)
 
-    assert [c.args[0] for c in coordinator.history.async_write.await_args_list] == [
+    assert [c.args[0].payload for c in coordinator.history.async_write.await_args_list] == [
         wide_data, mock_oura_api_data,
     ]
 
@@ -289,7 +297,7 @@ async def test_polls_during_a_slow_import_leave_only_the_newest_payload(
     coordinator.api_client.async_get_data = AsyncMock(side_effect=payloads)
     recorder_free, written = _blocked_writer(coordinator)
 
-    with patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+    with patch("custom_components.oura.coordinator.build_history", side_effect=_payload_history):
         for _ in payloads:
             await coordinator._async_update_data()
             await asyncio.sleep(0.01)
@@ -297,7 +305,7 @@ async def test_polls_during_a_slow_import_leave_only_the_newest_payload(
         await _background_done(coordinator)
 
     assert mock_hass.async_create_background_task.call_count == 1
-    assert [payload["poll"] for payload in written] == [0, 4]
+    assert [history.payload["poll"] for history in written] == [0, 4]
 
 
 @pytest.mark.anyio
@@ -311,7 +319,7 @@ async def test_a_waiting_reconcile_import_is_kept_over_a_later_poll(
     recorder_free, written = _blocked_writer(coordinator)
 
     with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()), \
-         patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+         patch("custom_components.oura.coordinator.build_history", side_effect=_payload_history):
         await coordinator._async_update_data()
         await asyncio.sleep(0.01)
         coordinator.reset_reconcile_marker()
@@ -320,7 +328,7 @@ async def test_a_waiting_reconcile_import_is_kept_over_a_later_poll(
         recorder_free.set()
         await _background_done(coordinator)
 
-    assert [payload["poll"] for payload in written] == ["plain", "wide"]
+    assert [history.payload["poll"] for history in written] == ["plain", "wide"]
     coordinator.history.clear.assert_called_once()
 
 

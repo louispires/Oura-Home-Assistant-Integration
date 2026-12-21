@@ -42,7 +42,8 @@ Do **not** register your local URL, DuckDNS URL, or Nabu Casa URL as Redirect UR
 
 - **Sensors**: 118
 - **Binary sensors**: 2
-- **Total entities**: 120
+- **Calendars**: 1 (disabled by default)
+- **Total entities**: 121
 
 ## Key Entity IDs
 

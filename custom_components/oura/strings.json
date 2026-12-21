@@ -44,6 +44,9 @@
     }
   },
   "entity": {
+    "calendar": {
+      "history": {"name": "History"}
+    },
     "binary_sensor": {
       "rest_mode": {"name": "Rest mode"},
       "ring_charging": {"name": "Ring charging"}

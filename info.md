@@ -5,13 +5,13 @@ A modern Home Assistant custom integration for Oura Ring using the v2 API with O
 ## Features
 
 ✅ **OAuth2 Authentication** - Secure authentication using Home Assistant's application credentials  
-✅ **Comprehensive Data** - 118 sensors and 2 binary sensors covering sleep, readiness, activity, workout, session, tag, rest mode, stress, resilience, ring battery, lifetime totals, and more  
+✅ **Comprehensive Data** - 118 sensors, 2 binary sensors and 1 calendar (disabled by default) covering sleep, readiness, activity, workout, session, tag, rest mode, stress, resilience, ring battery, lifetime totals, and more  
 ✅ **Extended Historical Data** - Load up to 48 months (4 years) of historical data on first setup (default: 3 months)  
 ✅ **Configurable Updates** - Data refresh interval configurable from 1-60 minutes (default: 5 minutes)  
 ✅ **Modern Architecture** - Built following the latest Home Assistant standards  
 ✅ **Custom Branding** - Includes Oura Ring icon for visual identification
 ✅ **Expanded Daily Tracking** - Adds workout, mindfulness session, tag, and rest mode entities with historical statistics support
-✅ **Intraday History** - Hourly heart rate, HRV, MET, battery, sleep stage, charging and non-wear statistics
+✅ **Intraday History** - Hourly heart rate, HRV, MET, battery, sleep stage, charging and non-wear statistics, plus a history calendar with the exact times of sleep, charging, ring-off periods, workouts, sessions, rest mode and tags
 
 ## Quick Start
 
@@ -57,7 +57,7 @@ Lifetime Total/Deep/REM/Light Sleep Duration, Lifetime Awake Time, Lifetime Time
 
 Rest Mode, Ring Charging
 
-**Total: 118 sensors + 2 binary sensors** providing comprehensive health tracking
+**Total: 118 sensors, 2 binary sensors and 1 calendar (disabled by default)** providing comprehensive health tracking
 
 Sleep Efficiency is now sourced from Oura detailed sleep data so it reflects the actual percentage rather than the contributor score.
 

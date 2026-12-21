@@ -13,7 +13,8 @@ custom_components/oura/
 ├── binary_sensor.py     # Rest mode + ring charging binary sensors
 ├── statistics.py        # Historical import + daily reconcile as HA long-term statistics (means + statistics-only sums)
 ├── lifetime.py          # Lifetime counters: history of entity sums, recorder-owned statistics, late-data moves (#86)
-├── history.py           # Intraday history: hourly external statistics (oura:<Oura user id>_<series>)
+├── history.py           # Intraday history: hourly external statistics (oura:<Oura user id>_<series>) + calendar event store
+├── calendar.py          # History calendar entity (disabled by default) reading the event store
 ├── config_flow.py       # OAuth2 flow + options flow (update interval, historical months, reconcile days, re-import toggle)
 ├── const.py             # All sensor definitions, API URLs, scopes, defaults
 ├── application_credentials.py  # OAuth2 credential provider (moi.ouraring.com primary, legacy fallback)
