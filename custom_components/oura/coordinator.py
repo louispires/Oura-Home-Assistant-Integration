@@ -52,6 +52,9 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.history = OuraHourlyHistory(hass, entry)
         # Imports run in poll order, each reading the sum baseline the previous one wrote.
         self._history_lock = asyncio.Lock()
+        # Poll payload waiting for the import worker, and whether it is a reconcile.
+        self._pending_history: tuple[dict[str, Any], bool] | None = None
+        self._history_task: asyncio.Task[None] | None = None
         # History days to retry the lifetime counter initialisation with, if it failed.
         self._lifetime_retry_days: int | None = None
 
@@ -110,13 +113,7 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if self._lifetime_retry_days and not self.lifetime.initialized:
                     await self._async_try_initialize_lifetime(self._lifetime_retry_days)
 
-            # The recorder may be slow; the poll must not wait for it.
-            self.entry.async_create_background_task(
-                self.hass,
-                self._async_import_history(data, reconcile=should_reconcile),
-                "oura_history_import",
-                eager_start=False,
-            )
+            self._queue_history_import(data, reconcile=should_reconcile)
 
             # Last step before returning: late-data moves are timed to the state write.
             await self._async_update_lifetime(data, processed_data)
@@ -205,6 +202,25 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_update_lifetime(data, {})
         self._publish_lifetime()
         _LOGGER.info("Statistics reconciliation complete")
+
+    def _queue_history_import(self, data: dict[str, Any], *, reconcile: bool) -> None:
+        """Import a poll's history in the background, keeping only the newest waiting payload.
+
+        The recorder may be slow; the poll must not wait for it. A waiting
+        reconcile is kept over a plain poll: its window covers the poll's day too.
+        """
+        if self._pending_history is None or reconcile or not self._pending_history[1]:
+            self._pending_history = (data, reconcile)
+        if self._history_task is None or self._history_task.done():
+            self._history_task = self.entry.async_create_background_task(
+                self.hass, self._async_drain_history(), "oura_history_import", eager_start=False
+            )
+
+    async def _async_drain_history(self) -> None:
+        while self._pending_history is not None:
+            data, reconcile = self._pending_history
+            self._pending_history = None
+            await self._async_import_history(data, reconcile=reconcile)
 
     async def _async_import_history(self, data: dict[str, Any], *, reconcile: bool) -> None:
         """Write intraday history; a failure must not cost the poll its data.

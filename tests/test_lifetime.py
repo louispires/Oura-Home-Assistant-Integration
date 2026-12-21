@@ -485,6 +485,8 @@ async def test_poll_adds_lifetime_values(mock_hass, mock_config_entry, mock_oura
     coordinator.data = None
     coordinator._last_reconcile_day = dt_util.now().date()
     coordinator._lifetime_retry_days = None
+    coordinator._pending_history = None
+    coordinator._history_task = None
     coordinator.api_client = MagicMock()
     coordinator.api_client.async_get_data = AsyncMock(return_value=mock_oura_api_data)
     coordinator.lifetime = MagicMock(initialized=True)
@@ -507,6 +509,8 @@ async def test_lifetime_init_failure_retried_with_daily_reconcile(
     coordinator.data = None
     coordinator._last_reconcile_day = None
     coordinator._lifetime_retry_days = None
+    coordinator._pending_history = None
+    coordinator._history_task = None
     coordinator.api_client = MagicMock()
     coordinator.api_client.async_get_data = AsyncMock(side_effect=RuntimeError("boom"))
     coordinator.lifetime = MagicMock(initialized=False)
