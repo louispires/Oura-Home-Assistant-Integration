@@ -261,7 +261,7 @@ async def test_reimport_with_more_samples_merges_charging_events(hass):
     await coordinator.async_flush_events()
     restarted = OuraEventStore(hass, ENTRY.entry_id)
     await restarted.async_load()
-    assert restarted.events(*window, window[1]) == coordinator.events.events(*window, window[1])
+    assert restarted.events(*window) == coordinator.events.events(*window)
 
 
 @pytest.mark.anyio
@@ -274,6 +274,6 @@ async def test_flat_battery_charge_survives_a_merge_with_its_stored_copy(hass):
     await _import(hass, coordinator, _battery(*samples, ("2026-12-17T09:00:00Z", False, 59)), "2026-12-17T11:00:00+00:00")
 
     window = (_at("2026-12-17T00:00:00+00:00"), _at("2026-12-17T12:00:00+00:00"))
-    assert [(e.kind, e.start) for e in coordinator.events.events(*window, window[1])] == [
+    assert [(e.kind, e.start) for e in coordinator.events.events(*window)] == [
         ("charging", _at("2026-12-17T07:00:00+00:00")),
     ]

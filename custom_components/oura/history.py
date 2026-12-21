@@ -72,11 +72,8 @@ class OuraEvent:
     end: datetime
     summary: str
     description: str
-    # Still running when Oura last reported it: readers end it at the current time.
+    # Still running when Oura last reported it: kept for the refresh, shown once it ends.
     ongoing: bool = False
-
-    def end_at(self, now: datetime) -> datetime:
-        return max(now, self.start) if self.ongoing else self.end
 
 
 @dataclass(frozen=True)
@@ -478,15 +475,15 @@ class OuraEventStore:
         )
         self._events = {event.uid: event for event in events if not _expired(event, now)}
 
-    def events(self, start: datetime, end: datetime, now: datetime) -> list[OuraEvent]:
-        """Events overlapping [start, end), by start time."""
+    def events(self, start: datetime, end: datetime) -> list[OuraEvent]:
+        """Ended events overlapping [start, end), by start time."""
         return sorted(
-            (e for e in self._events.values() if e.start < end and e.end_at(now) > start),
+            (e for e in self._events.values() if not e.ongoing and e.start < end and e.end > start),
             key=lambda e: e.start,
         )
 
     def current_or_next(self, now: datetime) -> OuraEvent | None:
-        upcoming = [e for e in self._events.values() if e.ongoing or e.end > now]
+        upcoming = [e for e in self._events.values() if not e.ongoing and e.end > now]
         return min(upcoming, key=lambda e: e.start, default=None)
 
     def ongoing_uids(self, kind: str) -> set[str]:

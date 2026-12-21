@@ -512,7 +512,6 @@ def test_records_become_events():
     assert "120 kcal" in by_kind["workout"].description
     assert by_kind["session"].summary == "Meditation"
     assert by_kind["rest_mode"].ongoing
-    assert by_kind["rest_mode"].end_at(NOW) == NOW
     assert by_kind["tag"].summary == "Caffeine"
     assert by_kind["tag"].description == "espresso"
     assert by_kind["tag"].end - by_kind["tag"].start == timedelta(minutes=1)

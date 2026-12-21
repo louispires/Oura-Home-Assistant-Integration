@@ -26,16 +26,14 @@ async def async_setup_entry(
     async_add_entities([OuraHistoryCalendar(hass.data[DOMAIN][entry.entry_id])])
 
 
-# Calendar events must have a positive duration. An ongoing event ends this long
-# after now: the calendar updates its state at an event's end, so it stays on.
+# Calendar events must have a positive duration; a zero-length event lasts this long.
 _MIN_DURATION = timedelta(minutes=1)
 
 
-def _calendar_event(event: OuraEvent, now: datetime) -> CalendarEvent:
-    end = now + _MIN_DURATION if event.ongoing else event.end
+def _calendar_event(event: OuraEvent) -> CalendarEvent:
     return CalendarEvent(
         start=dt_util.as_local(event.start),
-        end=dt_util.as_local(max(end, event.start + _MIN_DURATION)),
+        end=dt_util.as_local(max(event.end, event.start + _MIN_DURATION)),
         summary=event.summary,
         description=event.description or None,
         uid=event.uid,
@@ -61,9 +59,8 @@ class OuraHistoryCalendar(CoordinatorEntity[OuraDataUpdateCoordinator], Calendar
 
     @property
     def event(self) -> CalendarEvent | None:
-        now = dt_util.utcnow()
-        event = self.coordinator.events.current_or_next(now)
-        return _calendar_event(event, now) if event else None
+        event = self.coordinator.events.current_or_next(dt_util.utcnow())
+        return _calendar_event(event) if event else None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -72,5 +69,4 @@ class OuraHistoryCalendar(CoordinatorEntity[OuraDataUpdateCoordinator], Calendar
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
-        now = dt_util.utcnow()
-        return [_calendar_event(e, now) for e in self.coordinator.events.events(start_date, end_date, now)]
+        return [_calendar_event(e) for e in self.coordinator.events.events(start_date, end_date)]

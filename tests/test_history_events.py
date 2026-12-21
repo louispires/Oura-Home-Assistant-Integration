@@ -60,9 +60,9 @@ async def test_events_older_than_a_year_are_dropped_on_load_and_merge(hass):
     await store.async_load()
     store.async_merge([_event("old again", old)], {})
 
-    window = store.events(old - timedelta(days=1), now, now)
-    assert sorted(e.uid for e in window) == ["open", "recent"]
-    assert next(e for e in window if e.uid == "recent").ongoing is False
+    [recent] = store.events(old - timedelta(days=1), now)
+    assert (recent.uid, recent.ongoing) == ("recent", False)
+    assert store.ongoing_uids("rest_mode") == {"open"}
 
 
 @pytest.mark.anyio
@@ -100,23 +100,26 @@ async def test_covered_events_missing_from_the_fetch_are_deleted(hass):
 
     store.async_merge([_event("kept", coverage + timedelta(hours=5))], {"workout": coverage})
 
-    assert [e.uid for e in store.events(coverage - timedelta(days=1), dt_util.utcnow(), dt_util.utcnow())] == [
+    assert [e.uid for e in store.events(coverage - timedelta(days=1), dt_util.utcnow())] == [
         "before coverage", "kept",
     ]
 
 
 @pytest.mark.anyio
-async def test_calendar_shows_an_open_rest_mode_as_running_now(hass):
+async def test_calendar_shows_a_running_rest_mode_once_it_ends(hass):
     store = OuraEventStore(hass, ENTRY_ID)
     start = dt_util.utcnow() - timedelta(hours=2)
     store.async_merge([_event("r1", start, hours=0, kind="rest_mode", ongoing=True)], {})
     calendar = OuraHistoryCalendar(SimpleNamespace(entry=MagicMock(entry_id=ENTRY_ID), events=store))
+    window = (start - timedelta(hours=1), dt_util.utcnow())
 
-    [event] = await calendar.async_get_events(hass, start - timedelta(hours=1), dt_util.utcnow())
+    assert calendar.event is None
+    assert await calendar.async_get_events(hass, *window) == []
 
-    assert calendar.event.uid == "r1"
-    assert dt_util.utcnow() < event.end < dt_util.utcnow() + timedelta(minutes=2)
-    assert event.start == start
+    store.async_merge([_event("r1", start, hours=1, kind="rest_mode")], {})
+
+    [event] = await calendar.async_get_events(hass, *window)
+    assert (event.uid, event.start, event.end) == ("r1", start, start + timedelta(hours=1))
 
 
 def test_calendar_is_disabled_by_default():
@@ -160,7 +163,7 @@ async def test_an_open_rest_mode_outside_the_window_gets_its_end_from_oura(hass)
 
     await _import_without_the_open_rest_mode(coordinator)
 
-    [event] = store.events(start, dt_util.utcnow(), dt_util.utcnow())
+    [event] = store.events(start, dt_util.utcnow())
     assert (event.uid, event.end, event.ongoing) == ("r1", end, False)
     coordinator.api_client.async_get_rest_mode_period.assert_awaited_once_with("r1")
 
@@ -172,7 +175,7 @@ async def test_an_open_rest_mode_oura_no_longer_has_is_removed(hass):
 
     await _import_without_the_open_rest_mode(coordinator)
 
-    assert store.events(start, dt_util.utcnow(), dt_util.utcnow()) == []
+    assert store.ongoing_uids("rest_mode") == set()
 
 
 @pytest.mark.anyio
@@ -182,5 +185,4 @@ async def test_an_open_rest_mode_stays_when_oura_cannot_be_reached(hass):
 
     await _import_without_the_open_rest_mode(coordinator)
 
-    [event] = store.events(start, dt_util.utcnow(), dt_util.utcnow())
-    assert event.ongoing
+    assert store.ongoing_uids("rest_mode") == {"r1"}
