@@ -468,16 +468,21 @@ class OuraEventStore:
         self._closed = False
 
     async def async_load(self) -> None:
-        stored = await self._store.async_load() or {}
+        """Load the stored events; the store is derived data, so one that can't be read starts empty."""
+        try:
+            stored = await self._store.async_load() or {}
+            events = [
+                OuraEvent(**{
+                    **event,
+                    "start": datetime.fromisoformat(event["start"]),
+                    "end": datetime.fromisoformat(event["end"]),
+                })
+                for event in stored.get("events", {}).values()
+            ]
+        except Exception as err:
+            _LOGGER.warning("Could not read the stored history events, starting empty: %s", err)
+            return
         now = dt_util.utcnow()
-        events = (
-            OuraEvent(**{
-                **event,
-                "start": datetime.fromisoformat(event["start"]),
-                "end": datetime.fromisoformat(event["end"]),
-            })
-            for event in stored.get("events", {}).values()
-        )
         self._events = {event.uid: event for event in events if not _expired(event, now)}
 
     def events(self, start: datetime, end: datetime) -> list[OuraEvent]:

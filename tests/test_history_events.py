@@ -88,6 +88,23 @@ async def test_old_events_are_dropped_on_load_and_merge(hass):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("extra", "dropped"), [({"colour": "red"}, None), ({}, "end")],
+                         ids=["unknown field", "missing field"])
+async def test_a_store_that_cannot_be_read_starts_empty(hass, caplog, extra, dropped):
+    start = dt_util.utcnow() - timedelta(days=2)
+    event = {"uid": "w1", "kind": "workout", "start": start.isoformat(),
+             "end": (start + timedelta(hours=1)).isoformat(), "summary": "w1", "description": "", **extra}
+    event.pop(dropped, None)
+    await Store(hass, 1, f"oura.events.{ENTRY_ID}").async_save({"events": {"w1": event}})
+    store = OuraEventStore(hass, ENTRY_ID)
+
+    await store.async_load()
+
+    assert store.events(start - timedelta(days=1), dt_util.utcnow()) == []
+    assert "Could not read the stored history events" in caplog.text
+
+
+@pytest.mark.anyio
 async def test_a_merge_saves_later_and_closing_writes_it_once(hass):
     store = OuraEventStore(hass, ENTRY_ID)
     writes = 0
