@@ -9,6 +9,7 @@ from homeassistant import bootstrap, config_entries, loader
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
+    get_metadata,
     statistics_during_period,
 )
 from homeassistant.components.recorder.tasks import SynchronizeTask
@@ -20,8 +21,8 @@ from homeassistant.util import dt as dt_util
 from custom_components.oura.history import OuraHourlyHistory, build_history
 
 UTC = timezone.utc
-ENTRY = MagicMock(entry_id="01JZ8Q2K4V6X9C3B5N7M1P0R2T")
-PREFIX = "oura:01jz8q2k4v6x9c3b5n7m1p0r2t_"
+ENTRY = MagicMock(entry_id="01JZ8Q2K4V6X9C3B5N7M1P0R2T", unique_id="0a1b2c3d4e5f-6789", title="ring@example.com")
+PREFIX = "oura:0a1b2c3d4e5f_6789_"
 
 
 def _at(text: str) -> datetime:
@@ -151,15 +152,34 @@ async def test_unchanged_hours_are_not_sent_again(hass, sent):
 
 
 @pytest.mark.anyio
-async def test_a_restarted_writer_continues_the_sum_chain_from_the_database(hass):
+async def test_a_re_added_account_continues_the_sum_chain_from_the_database(hass):
     await _write(
         hass, OuraHourlyHistory(hass, ENTRY), _sleep(NIGHT, "2026-12-16T00:00:00+00:00"),
         "2026-12-17T04:00:00+00:00",
     )
+    re_added = MagicMock(entry_id="01K0NEWENTRY000000000000000", unique_id=ENTRY.unique_id, title=ENTRY.title)
 
     await _write(
-        hass, OuraHourlyHistory(hass, ENTRY), _sleep(CORRECTED, "2026-12-17T00:00:00+00:00"),
+        hass, OuraHourlyHistory(hass, re_added), _sleep(CORRECTED, "2026-12-17T00:00:00+00:00"),
         "2026-12-17T05:00:00+00:00",
     )
 
     assert await _deep_sleep_tail(hass) == CORRECTED_TAIL
+
+
+@pytest.mark.anyio
+async def test_each_account_gets_its_own_series_named_after_its_title(hass):
+    other = MagicMock(entry_id="01K0OTHER00000000000000000", unique_id="fedcba987654-3210", title="partner@example.com")
+    data = {"heartrate": {"coverage_start": _at("2026-12-16T00:00:00+00:00"),
+                          "data": [{"timestamp": "2026-12-16T06:01:00.000Z", "bpm": 60}]}}
+
+    for entry in (ENTRY, other):
+        await _write(hass, OuraHourlyHistory(hass, entry), data, "2026-12-16T09:00:00+00:00")
+
+    metadata = await get_instance(hass).async_add_executor_job(
+        lambda: get_metadata(hass, statistic_source="oura")
+    )
+    assert {sid: meta["name"] for sid, (_, meta) in metadata.items()} == {
+        "oura:0a1b2c3d4e5f_6789_heart_rate": "Oura Heart Rate (ring@example.com)",
+        "oura:fedcba987654_3210_heart_rate": "Oura Heart Rate (partner@example.com)",
+    }

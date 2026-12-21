@@ -18,6 +18,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.util import slugify
 
 from .const import DOMAIN
 from .statistics import _VALID_SLEEP_TYPES, _get_baseline_sum, _get_unit_class
@@ -64,9 +65,12 @@ class OuraHistory:
     sums: list[HourlySum]
 
 
-def _statistic_id(entry_id: str, series: str) -> str:
-    """Return the external statistic id of a series for a config entry."""
-    return f"{DOMAIN}:{entry_id.lower()}_{series}"
+def _statistic_id(entry: ConfigEntry, series: str) -> str:
+    """Return the external statistic id of a series for the entry's Oura account.
+
+    Keyed on the account, so a removed and re-added account continues its series.
+    """
+    return f"{DOMAIN}:{slugify(entry.unique_id or entry.entry_id)}_{series}"
 
 
 def _parse(value: Any) -> datetime | None:
@@ -310,9 +314,9 @@ class OuraHourlyHistory:
                     has_mean=True,
                     has_sum=False,
                     mean_type=StatisticMeanType.ARITHMETIC,
-                    name=name,
+                    name=f"{name} ({self._entry.title})",
                     source=DOMAIN,
-                    statistic_id=_statistic_id(self._entry.entry_id, mean.series),
+                    statistic_id=_statistic_id(self._entry, mean.series),
                     unit_class=_get_unit_class(unit),
                     unit_of_measurement=unit,
                 ),
@@ -337,7 +341,7 @@ class OuraHourlyHistory:
             hour: written[hour] for hour, _ in hours[:first_changed]
         }
         if changed:
-            sid = _statistic_id(self._entry.entry_id, series.series)
+            sid = _statistic_id(self._entry, series.series)
             start = changed[0][0]
             if (before := written.get(start - HOUR)) is not None:
                 running = before[1]
@@ -354,7 +358,7 @@ class OuraHourlyHistory:
                     has_mean=False,
                     has_sum=True,
                     mean_type=StatisticMeanType.NONE,
-                    name=SUM_SERIES[series.series],
+                    name=f"{SUM_SERIES[series.series]} ({self._entry.title})",
                     source=DOMAIN,
                     statistic_id=sid,
                     unit_class=_get_unit_class(UnitOfTime.MINUTES),

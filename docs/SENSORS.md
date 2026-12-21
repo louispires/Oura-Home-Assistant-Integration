@@ -219,7 +219,7 @@ Oura's intraday data is kept as hourly long-term statistics. They are written af
 
 ### Hourly statistics
 
-External statistics, one row per hour (UTC), with no entity. Pick them by name in the **History** panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. The ids contain the config entry id in lowercase, for example `oura:01jz8q2k4v6x9c3b5n7m1p0r2t_heart_rate`.
+External statistics, one row per hour (UTC), with no entity. Pick them by name in the **History** panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. Each name ends with the account's title, for example `Oura Heart Rate (name@example.com)`. The ids contain the Oura user id, for example `oura:0a1b2c3d4e5f_6789_heart_rate`, so an account that is removed and added again continues its series.
 
 | Statistic | Id suffix | Unit | Values per hour |
 | --- | --- | --- | --- |

@@ -4,7 +4,7 @@
 
 ### Hourly statistics
 
-- **Added**: Oura's intraday data as hourly long-term statistics: heart rate, sleep HRV, MET and ring battery (mean, min, max), and minutes of deep, light and REM sleep, awake time, charging and non-wear per hour. They are external statistics named `Oura …` (ids `oura:<entry id>_<series>`), without entities. Pick them in the History panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. See [Intraday History](docs/SENSORS.md#intraday-history).
+- **Added**: Oura's intraday data as hourly long-term statistics: heart rate, sleep HRV, MET and ring battery (mean, min, max), and minutes of deep, light and REM sleep, awake time, charging and non-wear per hour. They are external statistics named `Oura … (<account>)` (ids `oura:<Oura user id>_<series>`), without entities. Pick them in the History panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. See [Intraday History](docs/SENSORS.md#intraday-history).
 - Every update writes the hours its fetch covers, so hours Oura syncs late are corrected by the next update, the daily reconcile or `oura.reconcile_statistics`. The first setup imports the configured historical months.
 
 ### Ring battery
