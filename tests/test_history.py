@@ -168,6 +168,26 @@ def test_charger_gaps_under_two_minutes_join_and_longer_gaps_split():
     assert _series(history, "charging").hours[_at("2026-12-17T08:00:00+00:00")] == 30
 
 
+def test_charger_flicker_inside_a_charge_keeps_one_charge():
+    """For 0.2 s the ring reported neither charging nor in the charger, then charging alone."""
+    history = build_history(
+        _battery(
+            ("2026-12-20T10:32:51.000Z", True, True, 40),
+            ("2026-12-20T10:44:52.400Z", True, True, 80),
+            ("2026-12-20T10:45:59.100Z", False, False, 85),
+            ("2026-12-20T10:45:59.300Z", True, False, 85),
+            ("2026-12-20T10:49:22.300Z", True, True, 87),
+            ("2026-12-20T10:53:39.700Z", False, False, 90),
+            coverage="2026-12-20T00:00:00+00:00",
+        ),
+        now=_at("2026-12-20T12:00:00+00:00"),
+    )
+
+    charge = _at("2026-12-20T10:53:39.700+00:00") - _at("2026-12-20T10:32:51+00:00")
+    charging = _series(history, "charging").hours[_at("2026-12-20T10:00:00+00:00")]
+    assert charging == pytest.approx(charge.total_seconds() / 60, abs=1e-6)
+
+
 def test_lone_charging_sample_without_charger_counts_no_minutes():
     history = build_history(
         _battery(

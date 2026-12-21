@@ -177,17 +177,17 @@ def _sleep(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
 
 def _runs(
     samples: list[dict[str, Any]], times: list[datetime], on: Callable[[dict[str, Any]], bool]
-) -> list[tuple[int, int, int | None]]:
+) -> list[tuple[int, int]]:
     """Runs of ``on`` samples joined across off stretches shorter than CHARGER_GAP.
 
-    Returns (first on index, last on index, index of the first off sample after it).
+    Returns (first on index, last on index).
     """
-    runs: list[tuple[int, int, int | None]] = []
+    runs: list[tuple[int, int]] = []
     first = last = off = None
     for index, sample in enumerate(samples):
         if on(sample):
             if first is not None and off is not None and times[index] - times[off] >= CHARGER_GAP:
-                runs.append((first, last, off))
+                runs.append((first, last))
                 first = None
             if first is None:
                 first = index
@@ -195,7 +195,7 @@ def _runs(
         elif first is not None and off is None:
             off = index
     if first is not None:
-        runs.append((first, last, off))
+        runs.append((first, last))
     return runs
 
 
@@ -213,18 +213,14 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
         "ring_battery", coverage, now, ((moment, s.get("level")) for moment, s in pairs)
     ))
 
-    lead_ins = _runs(samples, times, lambda s: bool(s.get("charging") or s.get("in_charger")))
     periods = []
-    previous_end = -1
-    for first, last, off in _runs(samples, times, lambda s: bool(s.get("in_charger"))):
-        enclosing = next(run for run in lead_ins if run[0] <= first <= run[1])
-        start = next(
-            index
-            for index in range(max(enclosing[0], previous_end + 1), first + 1)
-            if samples[index].get("charging") or samples[index].get("in_charger")
-        )
-        end = off if off is not None else last
-        previous_end = end
+    # A charge runs from its first charging sample to the sample after the ring
+    # left the charger; a run never in the charger is a flicker of the flag.
+    for start, last in _runs(samples, times, lambda s: bool(s.get("charging") or s.get("in_charger"))):
+        in_charger = [index for index in range(start, last + 1) if samples[index].get("in_charger")]
+        if not in_charger:
+            continue
+        end = min(in_charger[-1] + 1, len(samples) - 1)
         periods.append((times[start], times[end]))
     history.sums.append(HourlySum("charging", _overlap_minutes(coverage, now, periods)))
 
