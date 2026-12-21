@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
@@ -548,7 +548,15 @@ class OuraEventStore:
         self._save_pending = False
         return {
             "events": {
-                uid: {**asdict(event), "start": event.start.isoformat(), "end": event.end.isoformat()}
+                uid: {
+                    "uid": event.uid,
+                    "kind": event.kind,
+                    "start": event.start.isoformat(),
+                    "end": event.end.isoformat(),
+                    "summary": event.summary,
+                    "description": event.description,
+                    "ongoing": event.ongoing,
+                }
                 for uid, event in self._events.items()
             }
         }
