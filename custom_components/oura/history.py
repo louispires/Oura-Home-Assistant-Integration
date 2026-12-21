@@ -233,23 +233,25 @@ def _activity(data: dict[str, Any], now: datetime, history: OuraHistory) -> None
     coverage = data.get("coverage_start")
     if coverage is None:
         return
-    slots: list[tuple[datetime, str]] = []
-    met_points: list[tuple[datetime, Any]] = []
-    for record in _records(data):
+    slot_values: dict[datetime, str] = {}
+    met_points: dict[datetime, Any] = {}
+    # Day records overlap when the time zone changes between days; keyed by time,
+    # the later day's record wins and no minute counts twice.
+    for record in sorted(_records(data), key=lambda record: record.get("day") or ""):
         start = _parse(record.get("timestamp"))
         classes = record.get("class_5_min") or ""
         if start is None:
             continue
         synced_until = start + SLOT * len(classes)
-        slots.extend((start + SLOT * index, value) for index, value in enumerate(classes))
-        met_points.extend(
+        slot_values.update((start + SLOT * index, value) for index, value in enumerate(classes))
+        met_points.update(
             (moment, value)
             for moment, value in _series_points([record], "met")
             if moment < synced_until
         )
-    history.means.append(_mean("met", coverage, now, met_points))
+    history.means.append(_mean("met", coverage, now, met_points.items()))
 
-    slots.sort(key=lambda slot: slot[0])
+    slots = sorted(slot_values.items())
     periods = []
     run_start = previous = None
     run_length = 0

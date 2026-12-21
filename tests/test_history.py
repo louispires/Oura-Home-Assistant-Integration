@@ -219,6 +219,22 @@ def test_ring_off_runs_cross_days_and_need_ten_minutes():
     assert non_wear[_at("2026-12-15T12:00:00+00:00")] == 0
 
 
+def test_overlapping_day_records_count_each_minute_once():
+    """The user flew from +01:00 to +03:00: the new day's record starts two hours before the last one ends."""
+    before = {"day": "2026-12-15", "timestamp": "2026-12-15T04:00:00+01:00", "class_5_min": "0" * 288,
+              "met": {"interval": 60.0, "timestamp": "2026-12-15T04:00:00+01:00", "items": [1.0] * 1440}}
+    after = {"day": "2026-12-16", "timestamp": "2026-12-16T04:00:00+03:00", "class_5_min": "0" * 24 + "1" * 12,
+             "met": {"interval": 60.0, "timestamp": "2026-12-16T04:00:00+03:00", "items": [3.0] * 180}}
+    data = {"activity": {"coverage_start": _at("2026-12-15T04:00:00+01:00"), "data": [after, before]}}
+
+    history = build_history(data, now=_at("2026-12-16T05:00:00+00:00"))
+
+    non_wear = _series(history, "non_wear").hours
+    assert max(non_wear.values()) == 60
+    assert [non_wear[_at(f"2026-12-16T0{h}:00:00+00:00")] for h in (1, 2, 3)] == [60, 60, 0]
+    assert _series(history, "met").hours[_at("2026-12-16T01:00:00+00:00")] == (3.0, 3.0, 3.0)
+
+
 def test_endpoints_without_coverage_produce_nothing():
     data = {
         "heartrate": {"data": [{"timestamp": "2026-12-16T06:01:00Z", "bpm": 60}]},
