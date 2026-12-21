@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -136,6 +137,9 @@ def _bare_coordinator(mock_hass, mock_config_entry, api_data) -> OuraDataUpdateC
     mock_hass.async_create_background_task = MagicMock(
         side_effect=lambda target, name, eager_start=True: asyncio.get_running_loop().create_task(target)
     )
+    mock_hass.async_add_executor_job = MagicMock(
+        side_effect=lambda target, *args: asyncio.get_running_loop().run_in_executor(None, target, *args)
+    )
     return coordinator
 
 
@@ -223,6 +227,22 @@ async def test_poll_imports_intraday_history_from_the_widest_fetch(
     assert [c.args[0] for c in coordinator.history.async_write.await_args_list] == [
         wide_data, mock_oura_api_data,
     ]
+
+
+@pytest.mark.anyio
+async def test_history_is_built_off_the_event_loop(mock_hass, mock_config_entry, mock_oura_api_data):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    threads: list[int] = []
+
+    def build(data, now):
+        threads.append(threading.get_ident())
+        return MagicMock(events=[], event_coverage={})
+
+    with patch("custom_components.oura.coordinator.build_history", side_effect=build):
+        await coordinator._async_import_history(mock_oura_api_data)
+
+    assert threads and threads[0] != threading.get_ident()
+    coordinator.history.async_write.assert_awaited_once()
 
 
 @pytest.mark.anyio

@@ -208,11 +208,12 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_import_history(self, data: dict[str, Any]) -> None:
         """Write intraday history; a failure must not cost the poll its data."""
-        async with self._history_lock:
-            try:
-                await self.history.async_write(build_history(data, dt_util.utcnow()))
-            except Exception as err:
-                _LOGGER.warning("Intraday history import failed (will retry next poll): %s", err)
+        try:
+            history = await self.hass.async_add_executor_job(build_history, data, dt_util.utcnow())
+            async with self._history_lock:
+                await self.history.async_write(history)
+        except Exception as err:
+            _LOGGER.warning("Intraday history import failed (will retry next poll): %s", err)
 
     async def async_initialize_lifetime(self, days: int) -> None:
         """Load the lifetime counters' history once (installs from before the counters)."""
