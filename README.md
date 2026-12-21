@@ -13,6 +13,7 @@ Works with **Gen 3**, **Ring 4**, and **Ring 5**. **Requires Home Assistant 2026
 
 - **118 sensors + 2 binary sensors**: sleep, readiness, activity, heart rate and HRV, stress and resilience, SpO2, VO2 Max, cardiovascular age, workouts, mindfulness sessions, tags, rest mode, ring battery, and lifetime totals. See the [Sensor Reference](docs/SENSORS.md).
 - **History on first setup**: imports 1-48 months (default 3) of past data as long-term statistics with the correct dates.
+- **Intraday history**: hourly heart rate, sleep HRV, MET, battery, sleep stages, charging and non-wear as long-term statistics. See [Intraday History](docs/SENSORS.md#intraday-history).
 - **Late-data backfill**: once a day re-imports the last 7 days (configurable) so data Oura syncs late lands on the right date.
 - **Latest sleep tracking**: Latest Bedtime Start/End follow the most recent session, naps included, for sleep-based automations.
 - **Graceful degradation**: features your ring or membership lacks simply stay unavailable instead of raising errors.

@@ -11,6 +11,7 @@ A modern Home Assistant custom integration for Oura Ring using the v2 API with O
 ✅ **Modern Architecture** - Built following the latest Home Assistant standards  
 ✅ **Custom Branding** - Includes Oura Ring icon for visual identification
 ✅ **Expanded Daily Tracking** - Adds workout, mindfulness session, tag, and rest mode entities with historical statistics support
+✅ **Intraday History** - Hourly heart rate, HRV, MET, battery, sleep stage, charging and non-wear statistics
 
 ## Quick Start
 

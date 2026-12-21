@@ -280,6 +280,10 @@ def mock_hass() -> HomeAssistant:
     hass.config_entries = MagicMock()
     hass.config_entries.async_forward_entry_setups = AsyncMock()
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    # Background tasks do not run on the mock; close them so they do not warn as never awaited.
+    hass.async_create_background_task = MagicMock(
+        side_effect=lambda target, name, eager_start=True: (target.close(), MagicMock())[1]
+    )
     return hass
 
 

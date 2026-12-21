@@ -1,6 +1,7 @@
 """DataUpdateCoordinator for Oura Ring."""
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 import logging
 from typing import Any
@@ -19,6 +20,7 @@ from .const import (
     CONF_STATISTICS_RECONCILE_DAYS,
     DEFAULT_STATISTICS_RECONCILE_DAYS,
 )
+from .history import OuraHourlyHistory, build_history
 from .lifetime import OuraLifetimeCounters
 from .statistics import async_import_statistics
 
@@ -47,6 +49,12 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.historical_data_loaded = False
         self._last_reconcile_day: date | None = None
         self.lifetime = OuraLifetimeCounters(hass, entry)
+        self.history = OuraHourlyHistory(hass, entry)
+        # Imports run in poll order, each reading the sum baseline the previous one wrote.
+        self._history_lock = asyncio.Lock()
+        # Poll payload waiting for the import worker, and whether it is a reconcile.
+        self._pending_history: tuple[dict[str, Any], bool] | None = None
+        self._history_task: asyncio.Task[None] | None = None
         # History days to retry the lifetime counter initialisation with, if it failed.
         self._lifetime_retry_days: int | None = None
 
@@ -104,6 +112,8 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 if self._lifetime_retry_days and not self.lifetime.initialized:
                     await self._async_try_initialize_lifetime(self._lifetime_retry_days)
+
+            self._queue_history_import(data, reconcile=should_reconcile)
 
             # Last step before returning: late-data moves are timed to the state write.
             await self._async_update_lifetime(data, processed_data)
@@ -163,6 +173,7 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception as stats_err:
                 _LOGGER.error("Failed to import statistics: %s", stats_err)
                 raise
+            await self._async_import_history(historical_data, reconcile=False)
 
             self.historical_data_loaded = True
         except Exception as err:
@@ -186,10 +197,49 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.info("Reconciling statistics over last %d days...", days)
         data = await self.api_client.async_get_data(days_back=days)
         await async_import_statistics(self.hass, data, self.entry)
+        await self._async_import_history(data, reconcile=True)
         self._last_reconcile_day = dt_util.now().date()
         await self._async_update_lifetime(data, {})
         self._publish_lifetime()
         _LOGGER.info("Statistics reconciliation complete")
+
+    def _queue_history_import(self, data: dict[str, Any], *, reconcile: bool) -> None:
+        """Import a poll's history in the background, keeping only the newest waiting payload.
+
+        The recorder may be slow; the poll must not wait for it. A waiting
+        reconcile is kept over a plain poll: its window covers the poll's day too.
+        """
+        if self._pending_history is None or reconcile or not self._pending_history[1]:
+            self._pending_history = (data, reconcile)
+        if self._history_task is None or self._history_task.done():
+            self._history_task = self.entry.async_create_background_task(
+                self.hass, self._async_drain_history(), "oura_history_import", eager_start=False
+            )
+
+    async def _async_drain_history(self) -> None:
+        while self._pending_history is not None:
+            data, reconcile = self._pending_history
+            self._pending_history = None
+            await self._async_import_history(data, reconcile=reconcile)
+
+    async def _async_import_history(self, data: dict[str, Any], *, reconcile: bool) -> None:
+        """Write intraday history; a failure must not cost the poll its data.
+
+        A reconcile rewrites every hour of its window, also hours the database
+        holds differently from the last write.
+        """
+        try:
+            history = await self.hass.async_add_executor_job(build_history, data, dt_util.utcnow())
+            async with self._history_lock:
+                if reconcile:
+                    self.history.clear()
+                await self.history.async_write(history)
+        except Exception as err:
+            _LOGGER.warning(
+                "Intraday history import failed (the next poll retries the last day; "
+                "oura.reconcile_statistics refills older days): %s",
+                err,
+            )
 
     async def async_initialize_lifetime(self, days: int) -> None:
         """Load the lifetime counters' history once (installs from before the counters)."""
@@ -808,7 +858,11 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Process ring battery level and charging state."""
         if battery_data := data.get("ring_battery_level", {}).get("data"):
             if battery_data and len(battery_data) > 0:
-                latest = battery_data[-1]
+                latest = max(
+                    battery_data,
+                    key=lambda sample: self._parse_iso_datetime(sample.get("timestamp"))
+                    or datetime.min.replace(tzinfo=UTC),
+                )
                 processed["ring_battery_level"] = latest.get("level")
                 # Battery samples are uploaded with every app sync, so the newest one
                 # shows how current the data in Oura's cloud is.

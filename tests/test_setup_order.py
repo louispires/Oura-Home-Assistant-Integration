@@ -1,6 +1,8 @@
 """Setup ordering for the one-time historical import (issues #80 / #81)."""
 from __future__ import annotations
 
+import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -130,7 +132,21 @@ def _bare_coordinator(mock_hass, mock_config_entry, api_data) -> OuraDataUpdateC
     coordinator._last_reconcile_day = None
     coordinator.lifetime = MagicMock(initialized=False)
     coordinator._lifetime_retry_days = None
+    coordinator.history = MagicMock(async_write=AsyncMock())
+    coordinator._history_lock = asyncio.Lock()
+    coordinator._pending_history = None
+    coordinator._history_task = None
+    mock_hass.async_create_background_task = MagicMock(
+        side_effect=lambda target, name, eager_start=True: asyncio.get_running_loop().create_task(target)
+    )
+    mock_hass.async_add_executor_job = MagicMock(
+        side_effect=lambda target, *args: asyncio.get_running_loop().run_in_executor(None, target, *args)
+    )
     return coordinator
+
+
+async def _background_done(coordinator) -> None:
+    await asyncio.gather(*coordinator.entry._background_tasks)
 
 
 @pytest.mark.anyio
@@ -192,3 +208,188 @@ async def test_reconcile_poll_takes_state_from_regular_window(
     assert mock_import.await_args.args[1] is wide_data
     assert "readiness_score" not in result
     assert result["ring_battery_level"] == 50
+
+
+@pytest.mark.anyio
+async def test_poll_imports_intraday_history_from_the_widest_fetch(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    """The daily reconcile window feeds the hourly history; other polls feed their 1-day fetch."""
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    wide_data = {"readiness": {"data": []}}
+    coordinator.api_client.async_get_data = AsyncMock(side_effect=[wide_data, mock_oura_api_data])
+
+    with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()), \
+         patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+        await coordinator._async_update_data()
+        await _background_done(coordinator)
+        coordinator.api_client.async_get_data = AsyncMock(return_value=mock_oura_api_data)
+        await coordinator._async_update_data()
+        await _background_done(coordinator)
+
+    assert [c.args[0] for c in coordinator.history.async_write.await_args_list] == [
+        wide_data, mock_oura_api_data,
+    ]
+
+
+@pytest.mark.anyio
+async def test_history_is_built_off_the_event_loop(mock_hass, mock_config_entry, mock_oura_api_data):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    threads: list[int] = []
+
+    def build(data, now):
+        threads.append(threading.get_ident())
+        return MagicMock(events=[], event_coverage={})
+
+    with patch("custom_components.oura.coordinator.build_history", side_effect=build):
+        await coordinator._async_import_history(mock_oura_api_data, reconcile=False)
+
+    assert threads and threads[0] != threading.get_ident()
+    coordinator.history.async_write.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_only_a_reconcile_import_rewrites_every_hour(mock_hass, mock_config_entry, mock_oura_api_data):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    calls = MagicMock()
+    calls.attach_mock(coordinator.history.clear, "clear")
+    calls.attach_mock(coordinator.history.async_write, "write")
+
+    await coordinator._async_update_data()
+    await _background_done(coordinator)
+    assert [c[0] for c in calls.mock_calls] == ["write"]
+
+    with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()):
+        await coordinator.async_reconcile_statistics(7)
+    assert [c[0] for c in calls.mock_calls] == ["write", "clear", "write"]
+
+
+def _blocked_writer(coordinator) -> tuple[asyncio.Event, list]:
+    """A writer that waits on the returned event in its first call and records every payload."""
+    recorder_free = asyncio.Event()
+    written: list = []
+
+    async def write(history):
+        written.append(history)
+        if len(written) == 1:
+            await recorder_free.wait()
+
+    coordinator.history.async_write = AsyncMock(side_effect=write)
+    return recorder_free, written
+
+
+@pytest.mark.anyio
+async def test_polls_during_a_slow_import_leave_only_the_newest_payload(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    payloads = [{**mock_oura_api_data, "poll": n} for n in range(5)]
+    coordinator.api_client.async_get_data = AsyncMock(side_effect=payloads)
+    recorder_free, written = _blocked_writer(coordinator)
+
+    with patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+        for _ in payloads:
+            await coordinator._async_update_data()
+            await asyncio.sleep(0.01)
+        recorder_free.set()
+        await _background_done(coordinator)
+
+    assert mock_hass.async_create_background_task.call_count == 1
+    assert [payload["poll"] for payload in written] == [0, 4]
+
+
+@pytest.mark.anyio
+async def test_a_waiting_reconcile_import_is_kept_over_a_later_poll(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    plain, wide, state, later = ({**mock_oura_api_data, "poll": name} for name in ("plain", "wide", "state", "later"))
+    coordinator.api_client.async_get_data = AsyncMock(side_effect=[plain, wide, state, later])
+    recorder_free, written = _blocked_writer(coordinator)
+
+    with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()), \
+         patch("custom_components.oura.coordinator.build_history", side_effect=lambda data, now: data):
+        await coordinator._async_update_data()
+        await asyncio.sleep(0.01)
+        coordinator.reset_reconcile_marker()
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+        recorder_free.set()
+        await _background_done(coordinator)
+
+    assert [payload["poll"] for payload in written] == ["plain", "wide"]
+    coordinator.history.clear.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_failed_history_import_keeps_the_poll(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    coordinator.history.async_write = AsyncMock(side_effect=RuntimeError("recorder gone"))
+
+    result = await coordinator._async_update_data()
+    await _background_done(coordinator)
+
+    assert result["ring_battery_level"] == 75
+    coordinator.history.async_write.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_poll_returns_while_the_history_import_waits_for_the_recorder(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    recorder_free = asyncio.Event()
+    log: list[str] = []
+
+    async def write(history):
+        log.append("start")
+        await recorder_free.wait()
+        log.append("end")
+
+    coordinator.history.async_write = AsyncMock(side_effect=write)
+
+    result = await coordinator._async_update_data()
+    await asyncio.sleep(0)
+
+    assert result["ring_battery_level"] == 75
+    assert log == ["start"]
+    recorder_free.set()
+    await _background_done(coordinator)
+    assert log == ["start", "end"]
+
+
+@pytest.mark.anyio
+async def test_reconcile_action_import_waits_for_the_running_poll_import(
+    mock_hass, mock_config_entry, mock_oura_api_data
+):
+    coordinator = _bare_coordinator(mock_hass, mock_config_entry, mock_oura_api_data)
+    coordinator.mark_reconciled_today()
+    recorder_free = asyncio.Event()
+    log: list[str] = []
+
+    async def write(history):
+        log.append("start")
+        if len(log) == 1:
+            await recorder_free.wait()
+        log.append("end")
+
+    coordinator.history.async_write = AsyncMock(side_effect=write)
+
+    with patch("custom_components.oura.coordinator.async_import_statistics", new=AsyncMock()):
+        await coordinator._async_update_data()
+        await asyncio.sleep(0)
+        reconcile = asyncio.create_task(coordinator.async_reconcile_statistics(7))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert log == ["start"]
+        recorder_free.set()
+        await reconcile
+
+    assert log == ["start", "end", "start", "end"]

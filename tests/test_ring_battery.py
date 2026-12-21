@@ -1,5 +1,5 @@
 """Tests for ring battery level and ring configuration functionality."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -111,14 +111,15 @@ class TestProcessRingBatteryLevel:
 
         assert "ring_battery_level" not in processed
 
-    def test_latest_reading_is_used(self):
-        """The last entry in the data list is used as the current value."""
+    def test_newest_reading_is_used_whatever_the_order(self):
+        """The sample with the newest timestamp is the current value, wherever it sits in the list."""
         coordinator = OuraDataUpdateCoordinator.__new__(OuraDataUpdateCoordinator)
         data = {
             "ring_battery_level": {
                 "data": [
-                    {"timestamp": "2024-01-15T06:00:00+00:00", "timestamp_unix": 1705305600000, "level": 20, "charging": False},
-                    {"timestamp": "2024-01-15T10:00:00+00:00", "timestamp_unix": 1705320000000, "level": 95, "charging": True},
+                    {"timestamp": "2024-01-15T06:00:00.000Z", "level": 20, "charging": False},
+                    {"timestamp": "2024-01-15T10:00:00.000Z", "level": 95, "charging": True},
+                    {"timestamp": "2024-01-15T08:00:00.000Z", "level": 50, "charging": False},
                 ]
             }
         }
@@ -127,6 +128,7 @@ class TestProcessRingBatteryLevel:
 
         assert processed["ring_battery_level"] == 95
         assert processed["ring_battery_charging"] is True
+        assert processed["ring_last_sync"] == datetime(2024, 1, 15, 10, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -292,25 +294,129 @@ class TestRingBatteryApiMethod:
     """Tests for OuraApiClient._async_get_ring_battery_level."""
 
     @pytest.mark.anyio
-    async def test_uses_latest_param(self):
-        """Battery level fetch always uses latest=true parameter."""
+    async def test_fetches_every_sample_from_six_hours_before_coverage(self):
+        """All pages of the range are fetched, starting 6 hours before local midnight of the start date."""
+        from zoneinfo import ZoneInfo
+
+        from custom_components.oura.api import OuraApiClient
+
+        hass = MagicMock()
+        hass.config.time_zone = "Europe/Berlin"
+        client = OuraApiClient(hass, MagicMock(), MagicMock())
+        pages = [
+            {"data": [{"level": 80, "timestamp": "2026-12-16T10:00:00Z"}], "next_token": "t1"},
+            {"data": [{"level": 81, "timestamp": "2026-12-17T10:00:00Z"}], "next_token": None},
+        ]
+        client._async_get = AsyncMock(side_effect=pages)
+
+        result = await client._async_get_ring_battery_level(date(2026, 12, 16), date(2026, 12, 18))
+
+        assert [c.args[1] for c in client._async_get.call_args_list] == [
+            {"start_datetime": "2026-12-15T17:00:00Z", "end_datetime": "2026-12-17T23:00:00Z"},
+            {"next_token": "t1"},
+        ]
+        assert [s["level"] for s in result["data"]] == [80, 81]
+        assert result["coverage_start"] == datetime(2026, 12, 16, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    @pytest.mark.anyio
+    async def test_ring_without_samples_in_the_range_reports_its_last_sample(self):
+        """A ring that has not synced for days keeps showing its last battery sample and sync time."""
         from custom_components.oura.api import OuraApiClient
 
         hass = MagicMock()
         hass.config.time_zone = "UTC"
-        session = MagicMock()
-        entry = MagicMock()
-        client = OuraApiClient(hass, session, entry)
+        client = OuraApiClient(hass, MagicMock(), MagicMock())
+        last = {"timestamp": "2026-12-10T08:00:00.000Z", "level": 40, "charging": False, "in_charger": False}
+        client._async_get = AsyncMock(
+            side_effect=lambda url, params: {"data": [last]} if params.get("latest") == "true" else {"data": []}
+        )
 
-        expected_response = {"data": [{"level": 80, "charging": False, "timestamp": "2024-01-15T10:00:00+00:00", "timestamp_unix": 1705320000000}]}
-        client._async_get = AsyncMock(return_value=expected_response)
+        data = {"ring_battery_level": await client._async_get_ring_battery_level(date(2026, 12, 16), date(2026, 12, 18))}
+        processed = {}
+        OuraDataUpdateCoordinator.__new__(OuraDataUpdateCoordinator)._process_ring_battery_level(data, processed)
 
-        result = await client._async_get_ring_battery_level(date(2024, 1, 15), date(2024, 1, 16))
+        assert processed["ring_battery_level"] == 40
+        assert processed["ring_last_sync"] == datetime(2026, 12, 10, 8, tzinfo=UTC)
+        assert processed["ring_battery_charging"] is False
 
-        client._async_get.assert_awaited_once()
-        _, call_params = client._async_get.call_args.args
-        assert call_params.get("latest") == "true"
-        assert result == expected_response
+    @pytest.mark.anyio
+    async def test_long_ranges_are_fetched_in_windows_of_at_most_30_days_across_dst(self):
+        """Oura rejects battery ranges longer than 30 days; a DST change must not stretch a window."""
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        from custom_components.oura.api import OuraApiClient
+
+        hass = MagicMock()
+        hass.config.time_zone = "Europe/Berlin"
+        client = OuraApiClient(hass, MagicMock(), MagicMock())
+        client._async_get = AsyncMock(side_effect=lambda url, params: {"data": [{"level": 1}]})
+
+        result = await client._async_get_ring_battery_level(date(2026, 9, 25), date(2026, 12, 25))
+
+        windows = [
+            (datetime.fromisoformat(c.args[1]["start_datetime"]), datetime.fromisoformat(c.args[1]["end_datetime"]))
+            for c in client._async_get.call_args_list
+        ]
+        berlin = ZoneInfo("Europe/Berlin")
+        assert windows[0][0] == datetime(2026, 9, 25, tzinfo=berlin) - timedelta(hours=6)
+        assert windows[-1][1] == datetime(2026, 12, 25, tzinfo=berlin)
+        assert all(end - start <= timedelta(days=30) for start, end in windows)
+        assert all(a[1] == b[0] for a, b in zip(windows, windows[1:]))
+        assert len(result["data"]) == len(windows) == 4
+
+    @staticmethod
+    def _client_with_windows(second_window):
+        """A 90-day range in UTC with its 6-hour lead: four windows, the second answered by ``second_window``."""
+        from custom_components.oura.api import OuraApiClient
+
+        hass = MagicMock()
+        hass.config.time_zone = "UTC"
+        client = OuraApiClient(hass, MagicMock(), MagicMock())
+        calls = 0
+
+        async def get(url, params):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise second_window
+            return {"data": [{"level": calls}]}
+
+        client._async_get = AsyncMock(side_effect=get)
+        return client
+
+    @pytest.mark.anyio
+    async def test_a_failed_window_loses_only_its_samples(self):
+        from aiohttp import ClientResponseError
+
+        client = self._client_with_windows(ClientResponseError(MagicMock(), (), status=500))
+
+        result = await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30))
+
+        assert [s["level"] for s in result["data"]] == [1, 3, 4]
+        assert result["_partial_fetch"] is True
+        second_window_start = datetime(2026, 9, 1, tzinfo=UTC) - timedelta(hours=6) + timedelta(days=30)
+        assert result["failed_until"] == second_window_start + timedelta(days=30)
+        assert result["coverage_start"] == datetime(2026, 9, 1, tzinfo=UTC)
+
+    @pytest.mark.anyio
+    async def test_a_401_in_any_window_empties_the_endpoint(self):
+        from aiohttp import ClientResponseError
+
+        client = self._client_with_windows(ClientResponseError(MagicMock(), (), status=401))
+
+        assert await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30)) == {"data": []}
+
+    @pytest.mark.anyio
+    async def test_a_rejected_token_in_a_window_still_raises(self):
+        from homeassistant.helpers.config_entry_oauth2_flow import OAuth2TokenRequestReauthError
+
+        client = self._client_with_windows(
+            OAuth2TokenRequestReauthError(domain="oura", request_info=MagicMock(), history=(), status=400)
+        )
+
+        with pytest.raises(OAuth2TokenRequestReauthError):
+            await client._async_get_ring_battery_level(date(2026, 9, 1), date(2026, 11, 30))
 
     @pytest.mark.anyio
     async def test_returns_empty_on_401(self):
@@ -319,6 +425,7 @@ class TestRingBatteryApiMethod:
         from custom_components.oura.api import OuraApiClient
 
         hass = MagicMock()
+        hass.config.time_zone = "UTC"
         session = MagicMock()
         entry = MagicMock()
         client = OuraApiClient(hass, session, entry)
@@ -337,6 +444,7 @@ class TestRingBatteryApiMethod:
         from custom_components.oura.api import OuraApiClient
 
         hass = MagicMock()
+        hass.config.time_zone = "UTC"
         session = MagicMock()
         entry = MagicMock()
         client = OuraApiClient(hass, session, entry)

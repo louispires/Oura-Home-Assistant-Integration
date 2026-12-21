@@ -1,6 +1,6 @@
 # Sensor Reference
 
-The integration creates **118 sensors and 2 binary sensors** on one **Oura Ring** device per account.
+The integration creates **118 sensors and 2 binary sensors** on one **Oura Ring** device per account, plus hourly [intraday history](#intraday-history) statistics.
 
 - Entity IDs below are the defaults. A second Oura account gets a `_2` suffix, and renamed entities keep whatever ID you gave them.
 - **Diagnostic** sensors appear in the device page's *Diagnostic* section and are left out of auto-generated dashboards.
@@ -21,6 +21,7 @@ The integration creates **118 sensors and 2 binary sensors** on one **Oura Ring*
 - [Rest Mode and Ring](#rest-mode-and-ring-4)
 - [Lifetime Counters](#lifetime-counters-19)
 - [Binary Sensors](#binary-sensors-2)
+- [Intraday History](#intraday-history)
 
 ## Sleep (27)
 
@@ -211,3 +212,28 @@ The daily sensors they are based on (Steps, Active Calories, …) start a new cy
 | --- | --- | --- |
 | Rest Mode | `binary_sensor.oura_ring_rest_mode` | On during an active rest mode period; `id`, `start_day`, `end_day` attributes |
 | Ring Charging | `binary_sensor.oura_ring_ring_charging` | On while the ring is charging |
+
+## Intraday History
+
+Oura's intraday data is kept as hourly long-term statistics. They are written after every update from the data that update fetched, so hours Oura syncs late are corrected on the next update, by the daily reconcile, or by the `oura.reconcile_statistics` action. The first setup imports the configured historical months.
+
+### Hourly statistics
+
+External statistics, one row per hour (UTC), with no entity. Pick them by name in the **History** panel (Home Assistant 2026.12 or newer) or in a `statistics-graph` card. Each name ends with the account's title, for example `Oura Heart Rate (name@example.com)`. The ids contain the Oura user id, for example `oura:0a1b2c3d4e5f_6789_heart_rate`, so an account that is removed and added again continues its series.
+
+| Statistic | Id suffix | Unit | Values per hour |
+| --- | --- | --- | --- |
+| Oura Heart Rate | `_heart_rate` | bpm | mean, min, max of the 5-minute samples |
+| Oura Sleep HRV | `_sleep_hrv` | ms | mean, min, max during sleep |
+| Oura MET | `_met` | MET | mean, min, max of the synced minutes |
+| Oura Ring Battery | `_ring_battery` | % | mean, min, max of the battery samples |
+| Oura Deep Sleep | `_deep_sleep` | min | minutes (sum) |
+| Oura Light Sleep | `_light_sleep` | min | minutes (sum) |
+| Oura REM Sleep | `_rem_sleep` | min | minutes (sum) |
+| Oura Awake | `_awake` | min | minutes awake during sleep periods (sum) |
+| Oura Charging | `_charging` | min | minutes in the charger (sum) |
+| Oura Non-Wear | `_non_wear` | min | minutes of ring-off periods (sum) |
+
+Use `stat_types: change` for the minute series, `mean`, `min` and `max` for the others.
+
+The minute series read 0 for hours the ring has not synced yet. A later update or the daily reconcile corrects them once Oura has the data.
