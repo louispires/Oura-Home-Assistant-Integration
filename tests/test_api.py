@@ -148,6 +148,25 @@ def _mock_get_sequence(client: OuraApiClient, responses: list) -> None:
 
 
 @pytest.mark.anyio
+async def test_a_deleted_rest_mode_is_none_without_an_error_log(caplog):
+    client = _make_client_with_mock_http()
+    _mock_get_sequence(client, [(_client_response_error(404), None)])
+
+    assert await client.async_get_rest_mode_period("r1") is None
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.anyio
+async def test_a_server_error_is_still_logged_as_an_error(caplog):
+    client = _make_client_with_mock_http()
+    _mock_get_sequence(client, [(_client_response_error(500), None)])
+
+    with pytest.raises(ClientResponseError):
+        await client.async_get_rest_mode_period("r1")
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+@pytest.mark.anyio
 async def test_async_get_retries_once_on_429_then_succeeds():
     """A 429 with Retry-After is retried once and the retry succeeds."""
     client = _make_client_with_mock_http()

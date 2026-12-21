@@ -504,7 +504,10 @@ class OuraApiClient:
         except ClientResponseError as err:
             # 401/403 are handled gracefully by callers for optional features; 429 is
             # retried once by _async_get. Logging those here would be noise, not signal.
-            if err.status not in (401, 403, 429):
+            # Callers expect a 404 for a deleted document or a ring without battery data.
+            if err.status == 404:
+                _LOGGER.debug("Not found fetching %s: %s", url, err)
+            elif err.status not in (401, 403, 429):
                 _LOGGER.error("Error fetching data from %s: %s", url, err)
             raise
         except (TypeError, KeyError) as err:
