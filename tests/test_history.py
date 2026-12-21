@@ -378,6 +378,15 @@ def test_sleep_event_carries_exact_times():
     assert "Deep 50 min" in event.description
 
 
+def test_rejected_sleep_is_no_event():
+    rejected = {"id": "r1", "type": "rest", "day": "2026-12-17",
+                "bedtime_start": "2026-12-17T14:00:00+00:00", "bedtime_end": "2026-12-17T15:00:00+00:00",
+                "sleep_phase_5_min": "1" * 12}
+    data = {"sleep_detail": {"coverage_start": _at("2026-12-17T00:00:00+00:00"), "data": [rejected]}}
+
+    assert _events(build_history(data, now=NOW), "sleep") == []
+
+
 def test_charging_session_event_spans_the_charging_flicker_to_the_charger_exit():
     [event] = _events(build_history(_battery(*CHARGE_WITH_FLICKER), now=NOW), "charging")
 

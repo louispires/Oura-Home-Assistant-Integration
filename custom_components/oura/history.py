@@ -51,7 +51,7 @@ SUM_SERIES: dict[str, str] = {
     "non_wear": "Oura Non-Wear",
 }
 SLEEP_PHASES = {"1": "deep_sleep", "2": "light_sleep", "3": "rem_sleep", "4": "awake"}
-SLEEP_SUMMARIES = {"long_sleep": "Sleep", "sleep": "Sleep", "late_nap": "Nap", "rest": "Rest"}
+SLEEP_SUMMARIES = {"long_sleep": "Sleep", "sleep": "Sleep", "late_nap": "Nap"}
 
 
 @dataclass(frozen=True)

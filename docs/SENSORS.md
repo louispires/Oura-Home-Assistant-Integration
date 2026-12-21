@@ -244,7 +244,7 @@ The minute series read 0 for hours the ring has not synced yet. A later update o
 
 | Event | From |
 | --- | --- |
-| Sleep, Nap, Rest | Sleep periods, with durations, efficiency, heart rate, HRV and readiness |
+| Sleep, Nap | Sleep periods, with durations, efficiency, heart rate, HRV and readiness |
 | Charging | Battery samples: in the charger, with the battery level at start and end |
 | Ring off | Activity data: the ring was not worn for 10 minutes or more |
 | Workout (e.g. Walking) | Workouts, with intensity, calories and distance |
