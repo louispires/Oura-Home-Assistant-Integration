@@ -251,3 +251,5 @@ The minute series read 0 for hours the ring has not synced yet. A later update o
 | Session (e.g. Meditation) | Mindfulness sessions |
 | Rest mode | Rest mode periods; one still running appears once it ends, if it ends within 30 days |
 | Tag | Enhanced tags; a tag without an end is a 1-minute event |
+
+With the statistics reconcile window set to 0 days, a rest mode that ends more than two days after its start day does not appear on its own. Run the `oura.reconcile_statistics` action after it ends to add it.
