@@ -352,7 +352,7 @@ class OuraApiClient:
                     "end_datetime": _utc_param(window_end),
                 }
                 try:
-                    result["data"].extend((await self._async_get_range(url, params))["data"])
+                    result["data"].extend((await self._async_get_range(url, params, not_found_ok=True))["data"])
                 except OAuth2TokenRequestReauthError:
                     raise
                 except Exception as err:
@@ -365,7 +365,9 @@ class OuraApiClient:
                     result.setdefault("failed_windows", []).append((window_start, window_end))
                 window_start = window_end
             if not result["data"] and "failed_windows" not in result:
-                result["data"] = (await self._async_get(url, {"latest": "true"})).get("data", [])
+                result["data"] = (
+                    await self._async_get(url, {"latest": "true"}, not_found_ok=True)
+                ).get("data", [])
         except ClientResponseError as err:
             if err.status in (401, 403, 404):
                 return {"data": []}
@@ -382,12 +384,14 @@ class OuraApiClient:
                 return {"data": []}
             raise
 
-    async def _async_get_all_pages(self, url: str, params: dict[str, Any]) -> list[Any]:
+    async def _async_get_all_pages(
+        self, url: str, params: dict[str, Any], *, not_found_ok: bool = False
+    ) -> list[Any]:
         """Fetch all pages for a paginated endpoint, following next_token links."""
         all_data: list[Any] = []
         current_params: dict[str, Any] = dict(params)
         while True:
-            page = await self._async_get(url, current_params)
+            page = await self._async_get(url, current_params, not_found_ok=not_found_ok)
             all_data.extend(page.get("data", []))
             next_token = page.get("next_token")
             if not next_token:
@@ -430,24 +434,28 @@ class OuraApiClient:
     async def async_get_rest_mode_period(self, document_id: str) -> dict[str, Any] | None:
         """Get one rest mode period by id, or None when Oura no longer has it."""
         try:
-            return await self._async_get(f"{API_BASE_URL}/rest_mode_period/{document_id}")
+            return await self._async_get(f"{API_BASE_URL}/rest_mode_period/{document_id}", not_found_ok=True)
         except ClientResponseError as err:
             if err.status == 404:
                 return None
             raise
 
-    async def _async_get_range(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _async_get_range(
+        self, url: str, params: dict[str, Any], *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Fetch a date-range endpoint across all pages.
 
         Oura caps each page at 1,000 documents, so long historical imports and
         reconciles would otherwise silently stop after the first page (issue #88).
         """
-        return {"data": await self._async_get_all_pages(url, params)}
+        return {"data": await self._async_get_all_pages(url, params, not_found_ok=not_found_ok)}
 
-    async def _async_get(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _async_get(
+        self, url: str, params: dict[str, Any] | None = None, *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Make GET request to Oura API, retrying once on 429 per Retry-After."""
         try:
-            return await self._async_get_request(url, params)
+            return await self._async_get_request(url, params, not_found_ok=not_found_ok)
         except ClientResponseError as err:
             if err.status != 429:
                 raise
@@ -459,7 +467,7 @@ class OuraApiClient:
                 wait,
             )
             await asyncio.sleep(wait)
-            return await self._async_get_request(url, params)
+            return await self._async_get_request(url, params, not_found_ok=not_found_ok)
 
     @staticmethod
     def _rate_limit_wait_seconds(err: ClientResponseError) -> float:
@@ -472,7 +480,9 @@ class OuraApiClient:
                 pass
         return _MAX_RATE_LIMIT_WAIT_SECONDS
 
-    async def _async_get_request(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _async_get_request(
+        self, url: str, params: dict[str, Any] | None = None, *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Make a single GET request to Oura API (no retry)."""
         try:
             # Ensure token is valid and get the token data
@@ -504,8 +514,7 @@ class OuraApiClient:
         except ClientResponseError as err:
             # 401/403 are handled gracefully by callers for optional features; 429 is
             # retried once by _async_get. Logging those here would be noise, not signal.
-            # Callers expect a 404 for a deleted document or a ring without battery data.
-            if err.status == 404:
+            if err.status == 404 and not_found_ok:
                 _LOGGER.debug("Not found fetching %s: %s", url, err)
             elif err.status not in (401, 403, 429):
                 _LOGGER.error("Error fetching data from %s: %s", url, err)

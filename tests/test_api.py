@@ -157,6 +157,35 @@ async def test_a_deleted_rest_mode_is_none_without_an_error_log(caplog):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "responses",
+    [
+        [(_client_response_error(404), None)],
+        [(None, {"data": []}), (_client_response_error(404), None)],
+    ],
+    ids=["range", "latest"],
+)
+async def test_a_ring_without_battery_data_is_empty_without_an_error_log(caplog, responses):
+    client = _make_client_with_mock_http()
+    client.hass.config.time_zone = "UTC"
+    _mock_get_sequence(client, responses)
+
+    assert await client._async_get_ring_battery_level(date(2026, 3, 22), date(2026, 3, 24)) == {"data": []}
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.anyio
+async def test_an_unexpected_404_is_logged_as_an_error(caplog):
+    """A removed or renamed Oura endpoint must not go unnoticed."""
+    client = _make_client_with_mock_http()
+    _mock_get_sequence(client, [(_client_response_error(404), None)])
+
+    with pytest.raises(ClientResponseError):
+        await client._async_get_sleep(date(2026, 3, 22), date(2026, 3, 24))
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+@pytest.mark.anyio
 async def test_a_server_error_is_still_logged_as_an_error(caplog):
     client = _make_client_with_mock_http()
     _mock_get_sequence(client, [(_client_response_error(500), None)])
