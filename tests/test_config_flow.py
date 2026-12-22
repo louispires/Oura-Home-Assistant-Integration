@@ -67,11 +67,23 @@ class TestOuraConfigFlow:
         assert title == "user@example.com"
 
     @pytest.mark.anyio
-    async def test_title_fallback_no_email(self, mock_user_info_no_email):
-        """Test that entry title falls back to 'Oura Ring' when no email."""
-        email = mock_user_info_no_email.get("email")
-        title = email if email else "Oura Ring"
-        assert title == "Oura Ring"
+    async def test_accounts_without_email_get_different_titles(self):
+        """Statistic names end with the entry title, so two accounts must not share one."""
+        titles = []
+        for user_id in ("0a1b2c3d4e5f-6789", "fedcba987654-3210"):
+            flow = OuraFlowHandler()
+            flow.hass = MagicMock()
+            flow.context = {"source": SOURCE_USER}
+            with (
+                patch.object(flow, "_async_get_user_info", AsyncMock(return_value={"id": user_id, "email": None})),
+                patch.object(flow, "async_set_unique_id", AsyncMock()),
+                patch.object(flow, "_abort_if_unique_id_configured"),
+                patch.object(flow, "async_create_entry", side_effect=lambda **entry: entry),
+            ):
+                result = await flow.async_oauth_create_entry({"token": {"access_token": "test_token"}})
+            titles.append(result["title"])
+
+        assert titles == ["Oura Ring (f-6789)", "Oura Ring (4-3210)"]
 
     @pytest.mark.anyio
     async def test_multiple_accounts_different_ids(self, mock_user_info, mock_user_info_no_email):
