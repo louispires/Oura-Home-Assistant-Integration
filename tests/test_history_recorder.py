@@ -227,10 +227,55 @@ async def _import(hass, coordinator, data: dict, now: str) -> None:
     await written
 
 
-def _battery(*samples) -> dict:
-    return {"ring_battery_level": {"coverage_start": _at("2026-12-17T00:00:00+00:00"), "data": [
+def _battery(*samples, coverage: str = "2026-12-17T00:00:00+00:00", failed_windows=()) -> dict:
+    return {"ring_battery_level": {"coverage_start": _at(coverage), "failed_windows": failed_windows, "data": [
         {"timestamp": ts, "charging": on, "in_charger": on, "level": level} for ts, on, level in samples
     ]}}
+
+
+FAILED_03_TO_06 = [(_at("2026-12-17T03:00:00+00:00"), _at("2026-12-17T06:00:00+00:00"))]
+
+
+async def _charging_by_hour(hass) -> dict[int, tuple[float, float]]:
+    return {start.hour: (r["state"], r["sum"]) for start, r in (await _rows(hass, "charging", {"state", "sum"})).items()}
+
+
+@pytest.mark.anyio
+async def test_charging_around_a_failed_window_is_stored_and_a_later_import_fills_it(hass):
+    writer = OuraHourlyHistory(hass, ENTRY)
+    before = [("2026-12-17T02:00:00Z", True, 20), ("2026-12-17T02:30:00Z", False, 60)]
+    inside = [("2026-12-17T04:00:00Z", True, 50), ("2026-12-17T04:20:00Z", False, 80)]
+    after = [("2026-12-17T07:50:00Z", False, 31), ("2026-12-17T08:00:00Z", True, 30), ("2026-12-17T08:30:00Z", False, 70)]
+
+    await _write(hass, writer, _battery(*before, *after, failed_windows=FAILED_03_TO_06), "2026-12-17T10:00:00+00:00")
+
+    assert await _charging_by_hour(hass) == {
+        0: (0, 0), 1: (0, 0), 2: (30, 30), 6: (0, 30), 7: (0, 30), 8: (30, 60), 9: (0, 60),
+    }
+
+    await _write(hass, writer, _battery(*before, *inside, *after), "2026-12-17T10:00:00+00:00")
+
+    assert await _charging_by_hour(hass) == {
+        0: (0, 0), 1: (0, 0), 2: (30, 30), 3: (0, 30), 4: (20, 50), 5: (0, 50),
+        6: (0, 50), 7: (0, 50), 8: (30, 80), 9: (0, 80),
+    }
+
+
+@pytest.mark.anyio
+async def test_a_failed_window_keeps_the_minutes_stored_before(hass):
+    stored = _battery(
+        ("2026-12-17T04:00:00Z", True, 50), ("2026-12-17T04:20:00Z", False, 80), coverage="2026-12-17T04:00:00+00:00"
+    )
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), stored, "2026-12-17T08:00:00+00:00")
+
+    longer = _battery(
+        ("2026-12-17T02:00:00Z", True, 20), ("2026-12-17T02:30:00Z", False, 60), failed_windows=FAILED_03_TO_06
+    )
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), longer, "2026-12-17T08:00:00+00:00")
+
+    assert await _charging_by_hour(hass) == {
+        0: (0, 0), 1: (0, 0), 2: (30, 30), 4: (20, 50), 5: (0, 50), 6: (0, 50), 7: (0, 50),
+    }
 
 
 @pytest.mark.anyio

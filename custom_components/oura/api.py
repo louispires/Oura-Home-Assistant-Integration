@@ -334,8 +334,8 @@ class OuraApiClient:
         """Get every ring battery sample of the range, or the newest sample when the ring has not synced in it.
 
         The 6 hours before coverage start show whether a charge was already running then.
-        A failed 30-day window loses only its samples; ``failed_until`` is the end of
-        the latest failed window.
+        A failed 30-day window loses only its samples; ``failed_windows`` lists the
+        (start, end) of each.
         """
         url = f"{API_BASE_URL}/ring_battery_level"
         coverage = self._local_start(start_date)
@@ -362,9 +362,9 @@ class OuraApiClient:
                         "Failed to fetch ring battery data for %s to %s: %s", window_start, window_end, err
                     )
                     result[_PARTIAL_FETCH_MARKER] = True
-                    result["failed_until"] = window_end
+                    result.setdefault("failed_windows", []).append((window_start, window_end))
                 window_start = window_end
-            if not result["data"] and "failed_until" not in result:
+            if not result["data"] and "failed_windows" not in result:
                 result["data"] = (await self._async_get(url, {"latest": "true"})).get("data", [])
         except ClientResponseError as err:
             if err.status in (401, 403, 404):
