@@ -112,6 +112,39 @@ def test_process_sleep_details_with_durations():
     assert processed["bedtime_end"] == datetime(2024, 1, 16, 7, 30, 0, tzinfo=timezone.utc)
 
 
+def test_zero_sleep_durations_are_reported():
+    """A night without deep sleep is 0 hours of it, not an unavailable sensor."""
+    from datetime import datetime, timezone
+    coordinator = MockCoordinator()
+    data = {
+        "sleep_detail": {
+            "data": [
+                {
+                    "day": datetime.now(timezone.utc).date().isoformat(),
+                    "type": "long_sleep",
+                    "total_sleep_duration": 0,
+                    "deep_sleep_duration": 0,
+                    "rem_sleep_duration": 0,
+                    "light_sleep_duration": 0,
+                    "awake_time": 0,
+                    "latency": 0,
+                    "time_in_bed": 0,
+                    "bedtime_start": "2024-01-15T23:30:00+00:00",
+                    "bedtime_end": "2024-01-16T07:30:00+00:00",
+                }
+            ]
+        }
+    }
+    processed = {}
+    coordinator._process_sleep_details(data, processed)
+
+    for key in (
+        "total_sleep_duration", "deep_sleep_duration", "rem_sleep_duration", "light_sleep_duration",
+        "awake_time", "sleep_latency", "time_in_bed",
+    ):
+        assert processed[key] == 0
+
+
 def test_process_sleep_details_low_battery_alert():
     """Test that low_battery_alert is extracted from sleep_detail data."""
     from datetime import datetime, timezone
