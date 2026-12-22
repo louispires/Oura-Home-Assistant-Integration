@@ -430,7 +430,7 @@ class OuraApiClient:
     async def async_get_rest_mode_period(self, document_id: str) -> dict[str, Any] | None:
         """Get one rest mode period by id, or None when Oura no longer has it."""
         try:
-            return await self._async_get(f"{API_BASE_URL}/rest_mode_period/{document_id}")
+            return await self._async_get(f"{API_BASE_URL}/rest_mode_period/{document_id}", not_found_ok=True)
         except ClientResponseError as err:
             if err.status == 404:
                 return None
@@ -444,10 +444,12 @@ class OuraApiClient:
         """
         return {"data": await self._async_get_all_pages(url, params)}
 
-    async def _async_get(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _async_get(
+        self, url: str, params: dict[str, Any] | None = None, *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Make GET request to Oura API, retrying once on 429 per Retry-After."""
         try:
-            return await self._async_get_request(url, params)
+            return await self._async_get_request(url, params, not_found_ok=not_found_ok)
         except ClientResponseError as err:
             if err.status != 429:
                 raise
@@ -459,7 +461,7 @@ class OuraApiClient:
                 wait,
             )
             await asyncio.sleep(wait)
-            return await self._async_get_request(url, params)
+            return await self._async_get_request(url, params, not_found_ok=not_found_ok)
 
     @staticmethod
     def _rate_limit_wait_seconds(err: ClientResponseError) -> float:
@@ -472,7 +474,9 @@ class OuraApiClient:
                 pass
         return _MAX_RATE_LIMIT_WAIT_SECONDS
 
-    async def _async_get_request(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _async_get_request(
+        self, url: str, params: dict[str, Any] | None = None, *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Make a single GET request to Oura API (no retry)."""
         try:
             # Ensure token is valid and get the token data
@@ -504,8 +508,7 @@ class OuraApiClient:
         except ClientResponseError as err:
             # 401/403 are handled gracefully by callers for optional features; 429 is
             # retried once by _async_get. Logging those here would be noise, not signal.
-            # Callers expect a 404 for a deleted document or a ring without battery data.
-            if err.status == 404:
+            if err.status == 404 and not_found_ok:
                 _LOGGER.debug("Not found fetching %s: %s", url, err)
             elif err.status not in (401, 403, 429):
                 _LOGGER.error("Error fetching data from %s: %s", url, err)
