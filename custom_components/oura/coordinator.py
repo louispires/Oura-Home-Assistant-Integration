@@ -486,19 +486,19 @@ class OuraDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         light_sleep_seconds = latest_sleep_detail.get("light_sleep_duration")
 
         # Convert durations from seconds to hours
-        if total_sleep_seconds:
+        if total_sleep_seconds is not None:
             processed["total_sleep_duration"] = total_sleep_seconds / 3600
-        if deep_sleep_seconds:
+        if deep_sleep_seconds is not None:
             processed["deep_sleep_duration"] = deep_sleep_seconds / 3600
-        if rem_sleep_seconds:
+        if rem_sleep_seconds is not None:
             processed["rem_sleep_duration"] = rem_sleep_seconds / 3600
-        if light_sleep_seconds:
+        if light_sleep_seconds is not None:
             processed["light_sleep_duration"] = light_sleep_seconds / 3600
-        if awake := latest_sleep_detail.get("awake_time"):
+        if (awake := latest_sleep_detail.get("awake_time")) is not None:
             processed["awake_time"] = awake / 3600
-        if latency := latest_sleep_detail.get("latency"):
+        if (latency := latest_sleep_detail.get("latency")) is not None:
             processed["sleep_latency"] = latency / 60  # Convert to minutes
-        if time_in_bed := latest_sleep_detail.get("time_in_bed"):
+        if (time_in_bed := latest_sleep_detail.get("time_in_bed")) is not None:
             processed["time_in_bed"] = time_in_bed / 3600
 
         # Calculate sleep stage percentages
