@@ -19,7 +19,7 @@ from custom_components.oura import async_remove_entry, async_unload_entry
 from custom_components.oura.calendar import OuraHistoryCalendar
 from custom_components.oura.const import DOMAIN
 from custom_components.oura.coordinator import OuraDataUpdateCoordinator
-from custom_components.oura.history import OuraEvent, OuraEventStore
+from custom_components.oura.history import OuraEvent, OuraEventStore, build_history
 
 ENTRY_ID = "01JZ8Q2K4V6X9C3B5N7M1P0R2T"
 
@@ -174,6 +174,28 @@ async def test_covered_events_missing_from_the_fetch_are_deleted(hass):
 
     assert [e.uid for e in store.events(coverage - timedelta(days=1), dt_util.utcnow())] == [
         "before coverage", "kept",
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_stored_charge_that_starts_right_after_a_failed_window_is_kept(hass):
+    day = (dt_util.utcnow() - timedelta(days=2)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def fetch(*samples, **payload):
+        return build_history({"ring_battery_level": {"coverage_start": day, **payload, "data": [
+            {"timestamp": (day + timedelta(minutes=minute)).isoformat(), "charging": on, "in_charger": on, "level": 50}
+            for minute, on in samples
+        ]}}, day + timedelta(hours=12))
+
+    store = OuraEventStore(hass, ENTRY_ID)
+    complete = fetch((350, False), (380, True), (420, False))
+    store.async_merge(complete.events, complete.event_coverage)
+
+    partial = fetch((380, True), (420, False), failed_windows=[(day + timedelta(hours=3), day + timedelta(hours=6))])
+    store.async_merge(partial.events, partial.event_coverage)
+
+    assert [(e.start, e.end) for e in store.events(day, day + timedelta(days=1))] == [
+        (day + timedelta(minutes=380), day + timedelta(minutes=420)),
     ]
 
 

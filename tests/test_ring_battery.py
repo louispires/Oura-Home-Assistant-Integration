@@ -396,7 +396,7 @@ class TestRingBatteryApiMethod:
         assert [s["level"] for s in result["data"]] == [1, 3, 4]
         assert result["_partial_fetch"] is True
         second_window_start = datetime(2026, 9, 1, tzinfo=UTC) - timedelta(hours=6) + timedelta(days=30)
-        assert result["failed_until"] == second_window_start + timedelta(days=30)
+        assert result["failed_windows"] == [(second_window_start, second_window_start + timedelta(days=30))]
         assert result["coverage_start"] == datetime(2026, 9, 1, tzinfo=UTC)
 
     @pytest.mark.anyio

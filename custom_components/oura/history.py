@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 import logging
 from typing import Any
 
@@ -63,7 +64,8 @@ class HourlyMean:
 @dataclass(frozen=True)
 class HourlySum:
     series: str
-    hours: dict[datetime, float]
+    # None: the fetch does not know this hour; the writer keeps what is stored.
+    hours: dict[datetime, float | None]
 
 
 @dataclass(frozen=True)
@@ -267,38 +269,49 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
         ((moment, sample) for sample in data.get("data") or [] if (moment := _parse(sample.get("timestamp")))),
         key=lambda pair: pair[0],
     )
-    times = [moment for moment, _ in pairs]
-    samples = [sample for _, sample in pairs]
     history.means.append(_mean(
         "ring_battery", coverage, now, ((moment, s.get("level")) for moment, s in pairs)
     ))
-    # Charging minutes are a zero-filled sum chain: written across a window that
-    # failed to fetch, they would overwrite real minutes with zeros.
-    charge_coverage = max(coverage, data.get("failed_until") or coverage)
-
+    failed = data.get("failed_windows") or []
+    # Stored charges inside a failed window must survive the merge.
+    charge_coverage = max([coverage, *(end for _, end in failed)])
     periods = []
-    # A charge runs from its first charging sample to the sample after the ring
-    # left the charger; a run never in the charger is a flicker of the flag.
-    for start, last in _runs(samples, times, lambda s: bool(s.get("charging") or s.get("in_charger"))):
-        in_charger = [index for index in range(start, last + 1) if samples[index].get("in_charger")]
-        if not in_charger:
-            continue
-        end = min(in_charger[-1] + 1, len(samples) - 1)
-        periods.append((times[start], times[end]))
-        # A charge already running at coverage start, or at the end of a window that
-        # failed to fetch, began before the samples of this fetch: its start is not known.
-        if times[start] < charge_coverage:
-            continue
-        history.events.append(OuraEvent(
-            uid=f"charging:{times[start].astimezone(UTC).isoformat()}",
-            kind="charging",
-            start=times[start],
-            end=times[end],
-            summary="Charging",
-            description=f"Battery {samples[start].get('level')} % to {samples[end].get('level')} %",
-        ))
+    # Samples on both sides of a failed window say nothing about the time between them.
+    for ended, stretch in groupby(pairs, key=lambda pair: sum(end <= pair[0] for _, end in failed)):
+        stretch = list(stretch)
+        times = [moment for moment, _ in stretch]
+        samples = [sample for _, sample in stretch]
+        # A charge runs from its first charging sample to the sample after the ring
+        # left the charger; a run never in the charger is a flicker of the flag.
+        for start, last in _runs(samples, times, lambda s: bool(s.get("charging") or s.get("in_charger"))):
+            in_charger = [index for index in range(start, last + 1) if samples[index].get("in_charger")]
+            if not in_charger:
+                continue
+            end = min(in_charger[-1] + 1, len(samples) - 1)
+            periods.append((times[start], times[end]))
+            # A charge at the edge of a failed window may have started or ended inside it.
+            runs_out_of_gap = ended > 0 and start == 0
+            runs_into_gap = ended < len(failed) and last == len(samples) - 1
+            if runs_out_of_gap:
+                # It gives no event, so the merge must also keep a stored one that starts here.
+                charge_coverage = max(charge_coverage, times[end])
+            # The start of a charge already running at coverage start is not known either.
+            if runs_out_of_gap or runs_into_gap or times[start] < coverage:
+                continue
+            history.events.append(OuraEvent(
+                uid=f"charging:{times[start].astimezone(UTC).isoformat()}",
+                kind="charging",
+                start=times[start],
+                end=times[end],
+                summary="Charging",
+                description=f"Battery {samples[start].get('level')} % to {samples[end].get('level')} %",
+            ))
     history.event_coverage["charging"] = charge_coverage
-    history.sums.append(HourlySum("charging", _overlap_minutes(charge_coverage, now, periods)))
+    hours: dict[datetime, float | None] = dict(_overlap_minutes(coverage, now, periods))
+    for hour in hours:
+        if any(start < hour + HOUR and hour < end for start, end in failed):
+            hours[hour] = None
+    history.sums.append(HourlySum("charging", hours))
 
 
 def _activity(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
@@ -609,7 +622,7 @@ class OuraHourlyHistory:
 
     async def _async_write_sum(self, series: HourlySum) -> None:
         written = self._written.get(series.series, {})
-        hours = sorted(series.hours.items())
+        hours = await self._async_known_hours(series)
         first_changed = next(
             (index for index, (hour, minutes) in enumerate(hours)
              if (row := written.get(hour)) is None or row[0] != minutes),
@@ -649,15 +662,32 @@ class OuraHourlyHistory:
         self._written[series.series] = rows
 
     async def _async_stored_sum(self, sid: str, before: datetime) -> float:
-        """Cumulative sum stored right before ``before``; zero-filled hours keep it within a day."""
+        """Cumulative sum stored right before ``before``: within a day, unless a failed window left a gap there."""
+        rows = await self._async_stored_rows(sid, before - timedelta(days=1), before, "sum")
+        if rows and rows[-1].get("sum") is not None:
+            return float(rows[-1]["sum"])
+        return await _get_baseline_sum(self._hass, sid, before)
+
+    async def _async_known_hours(self, series: HourlySum) -> list[tuple[datetime, float]]:
+        """Hours by time, with stored minutes for the unknown ones; an unknown hour never stored is left out."""
+        unknown = [hour for hour, minutes in series.hours.items() if minutes is None]
+        stored: dict[datetime, float] = {}
+        if unknown:
+            rows = await self._async_stored_rows(
+                _statistic_id(self._entry, series.series), min(unknown), max(unknown) + HOUR, "state"
+            )
+            stored = {dt_util.utc_from_timestamp(row["start"]): row["state"] for row in rows}
+        return sorted(
+            (hour, value)
+            for hour, minutes in series.hours.items()
+            if (value := stored.get(hour) if minutes is None else minutes) is not None
+        )
+
+    async def _async_stored_rows(self, sid: str, start: datetime, end: datetime, field: str) -> list[dict[str, Any]]:
         # The recorder does not process its queue before startup has finished, so
         # waiting for earlier writes then would block startup.
         if self._hass.state is CoreState.running:
             await get_instance(self._hass).async_block_till_done()
-        rows = (await get_instance(self._hass).async_add_executor_job(
-            statistics_during_period,
-            self._hass, before - timedelta(days=1), before, {sid}, "hour", None, {"sum"},
-        )).get(sid)
-        if rows and rows[-1].get("sum") is not None:
-            return float(rows[-1]["sum"])
-        return await _get_baseline_sum(self._hass, sid, before)
+        return (await get_instance(self._hass).async_add_executor_job(
+            statistics_during_period, self._hass, start, end, {sid}, "hour", None, {field},
+        )).get(sid) or []

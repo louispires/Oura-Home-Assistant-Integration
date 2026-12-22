@@ -192,23 +192,50 @@ def test_charger_flicker_inside_a_charge_keeps_one_charge():
     assert charging == pytest.approx(charge.total_seconds() / 60, abs=1e-6)
 
 
-def test_charging_minutes_start_after_a_window_that_failed_to_fetch():
-    """Zeros written over the failed window would replace minutes stored from an earlier fetch."""
+FAILED_03_TO_06 = [(_at("2026-12-17T03:00:00+00:00"), _at("2026-12-17T06:00:00+00:00"))]
+
+
+def _charging_by_hour(history, first: int, last: int) -> list[float | None]:
+    hours = _series(history, "charging").hours
+    return [hours[_at(f"2026-12-17T{hour:02}:00:00+00:00")] for hour in range(first, last + 1)]
+
+
+def test_a_failed_window_loses_only_its_own_charging():
     data = _battery(
         ("2026-12-17T02:00:00Z", True, True, 20),
         ("2026-12-17T02:30:00Z", False, False, 60),
+        ("2026-12-17T07:50:00Z", False, False, 31),
         ("2026-12-17T08:00:00Z", True, True, 30),
         ("2026-12-17T08:30:00Z", False, False, 70),
         coverage="2026-12-17T00:00:00+00:00",
     )
-    data["ring_battery_level"]["failed_until"] = _at("2026-12-17T06:00:00+00:00")
+    data["ring_battery_level"]["failed_windows"] = FAILED_03_TO_06
 
     history = build_history(data, now=NOW)
 
-    charging = _series(history, "charging").hours
-    assert min(charging) == _at("2026-12-17T06:00:00+00:00")
-    assert charging[_at("2026-12-17T08:00:00+00:00")] == 30
-    assert _at("2026-12-17T02:00:00+00:00") in _series(history, "ring_battery").hours
+    assert _charging_by_hour(history, 1, 8) == [0, 30, None, None, None, 0, 0, 30]
+    assert [(e.start, e.end) for e in _events(history, "charging")] == [
+        (_at("2026-12-17T02:00:00+00:00"), _at("2026-12-17T02:30:00+00:00")),
+        (_at("2026-12-17T08:00:00+00:00"), _at("2026-12-17T08:30:00+00:00")),
+    ]
+    assert history.event_coverage["charging"] == _at("2026-12-17T06:00:00+00:00")
+
+
+def test_charges_at_the_edges_of_a_failed_window_count_minutes_but_give_no_event():
+    """Their start or end is inside the window, so it is not known."""
+    data = _battery(
+        ("2026-12-17T02:20:00Z", True, True, 20),
+        ("2026-12-17T02:50:00Z", True, True, 60),
+        ("2026-12-17T06:10:00Z", True, True, 30),
+        ("2026-12-17T06:30:00Z", False, False, 70),
+        coverage="2026-12-17T00:00:00+00:00",
+    )
+    data["ring_battery_level"]["failed_windows"] = FAILED_03_TO_06
+
+    history = build_history(data, now=NOW)
+
+    assert _charging_by_hour(history, 2, 6) == [30, None, None, None, 20]
+    assert _events(history, "charging") == []
 
 
 def test_lone_charging_sample_without_charger_counts_no_minutes():
