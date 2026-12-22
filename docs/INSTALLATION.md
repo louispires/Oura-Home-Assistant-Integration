@@ -140,7 +140,7 @@ This guide walks you through installing and configuring the Oura Ring v2 integra
 
 7. You'll be redirected back to Home Assistant
 
-8. The integration will be added with the title "Oura Ring"
+8. The integration will be added with your Oura account's email as its title, or "Oura Ring" with the end of your Oura user id when Oura shares no email
 
 ## Verification
 

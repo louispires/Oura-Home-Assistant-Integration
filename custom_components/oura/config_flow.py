@@ -116,7 +116,7 @@ class OuraFlowHandler(
             return self.async_abort(reason="invalid_user_info")
 
         email = user_info.get("email")
-        title = email if email else "Oura Ring"
+        title = email or f"Oura Ring ({user_id[-6:]})"
 
         await self.async_set_unique_id(user_id)
 
