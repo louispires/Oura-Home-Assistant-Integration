@@ -328,7 +328,7 @@ class TestRingBatteryApiMethod:
         client = OuraApiClient(hass, MagicMock(), MagicMock())
         last = {"timestamp": "2026-12-10T08:00:00.000Z", "level": 40, "charging": False, "in_charger": False}
         client._async_get = AsyncMock(
-            side_effect=lambda url, params: {"data": [last]} if params.get("latest") == "true" else {"data": []}
+            side_effect=lambda url, params, **_: {"data": [last]} if params.get("latest") == "true" else {"data": []}
         )
 
         data = {"ring_battery_level": await client._async_get_ring_battery_level(date(2026, 12, 16), date(2026, 12, 18))}
@@ -350,7 +350,7 @@ class TestRingBatteryApiMethod:
         hass = MagicMock()
         hass.config.time_zone = "Europe/Berlin"
         client = OuraApiClient(hass, MagicMock(), MagicMock())
-        client._async_get = AsyncMock(side_effect=lambda url, params: {"data": [{"level": 1}]})
+        client._async_get = AsyncMock(side_effect=lambda url, params, **_: {"data": [{"level": 1}]})
 
         result = await client._async_get_ring_battery_level(date(2026, 9, 25), date(2026, 12, 25))
 
@@ -375,7 +375,7 @@ class TestRingBatteryApiMethod:
         client = OuraApiClient(hass, MagicMock(), MagicMock())
         calls = 0
 
-        async def get(url, params):
+        async def get(url, params, **_):
             nonlocal calls
             calls += 1
             if calls == 2:

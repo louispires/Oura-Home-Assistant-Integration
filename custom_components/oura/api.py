@@ -352,7 +352,7 @@ class OuraApiClient:
                     "end_datetime": _utc_param(window_end),
                 }
                 try:
-                    result["data"].extend((await self._async_get_range(url, params))["data"])
+                    result["data"].extend((await self._async_get_range(url, params, not_found_ok=True))["data"])
                 except OAuth2TokenRequestReauthError:
                     raise
                 except Exception as err:
@@ -365,7 +365,9 @@ class OuraApiClient:
                     result.setdefault("failed_windows", []).append((window_start, window_end))
                 window_start = window_end
             if not result["data"] and "failed_windows" not in result:
-                result["data"] = (await self._async_get(url, {"latest": "true"})).get("data", [])
+                result["data"] = (
+                    await self._async_get(url, {"latest": "true"}, not_found_ok=True)
+                ).get("data", [])
         except ClientResponseError as err:
             if err.status in (401, 403, 404):
                 return {"data": []}
@@ -382,12 +384,14 @@ class OuraApiClient:
                 return {"data": []}
             raise
 
-    async def _async_get_all_pages(self, url: str, params: dict[str, Any]) -> list[Any]:
+    async def _async_get_all_pages(
+        self, url: str, params: dict[str, Any], *, not_found_ok: bool = False
+    ) -> list[Any]:
         """Fetch all pages for a paginated endpoint, following next_token links."""
         all_data: list[Any] = []
         current_params: dict[str, Any] = dict(params)
         while True:
-            page = await self._async_get(url, current_params)
+            page = await self._async_get(url, current_params, not_found_ok=not_found_ok)
             all_data.extend(page.get("data", []))
             next_token = page.get("next_token")
             if not next_token:
@@ -436,13 +440,15 @@ class OuraApiClient:
                 return None
             raise
 
-    async def _async_get_range(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _async_get_range(
+        self, url: str, params: dict[str, Any], *, not_found_ok: bool = False
+    ) -> dict[str, Any]:
         """Fetch a date-range endpoint across all pages.
 
         Oura caps each page at 1,000 documents, so long historical imports and
         reconciles would otherwise silently stop after the first page (issue #88).
         """
-        return {"data": await self._async_get_all_pages(url, params)}
+        return {"data": await self._async_get_all_pages(url, params, not_found_ok=not_found_ok)}
 
     async def _async_get(
         self, url: str, params: dict[str, Any] | None = None, *, not_found_ok: bool = False
