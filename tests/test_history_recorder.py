@@ -279,6 +279,31 @@ async def test_a_failed_window_keeps_the_minutes_stored_before(hass):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("samples", "seen"),
+    [
+        ([("2026-12-17T01:00:00Z", False, 9), *((f"2026-12-17T02:{m:02}:00Z", True, 20) for m in range(0, 60, 5)),
+          *((f"2026-12-17T06:{m:02}:00Z", True, 60) for m in range(5, 60, 5)), ("2026-12-17T07:00:00Z", False, 90)],
+         {1: 0, 2: 55, 6: 55, 7: 0}),
+        ([("2026-12-17T01:10:00Z", True, 20), ("2026-12-17T07:50:00Z", True, 80), ("2026-12-17T08:00:00Z", False, 90)],
+         {1: 0, 2: 0, 6: 0, 7: 10}),
+    ],
+    ids=["every 5 minutes", "sparse"],
+)
+async def test_a_charge_through_a_failed_window_never_lowers_stored_minutes(hass, samples, seen):
+    start, end = next(ts for ts, on, _ in samples if on), samples[-1][0]
+    partial = _battery(*samples, failed_windows=FAILED_03_TO_06)
+
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), partial, "2026-12-17T09:00:00+00:00")
+    assert {hour: row[0] for hour, row in (await _charging_by_hour(hass)).items() if hour in seen} == seen
+
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), _battery((start, True, 20), (end, False, 90)), "2026-12-17T09:00:00+00:00")
+    complete = await _charging_by_hour(hass)
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), partial, "2026-12-17T09:00:00+00:00")
+    assert await _charging_by_hour(hass) == complete
+
+
+@pytest.mark.anyio
 async def test_reimport_with_more_samples_merges_charging_events(hass):
     """A late upload fills the gap between two charges: the ring went straight back into the charger."""
     coordinator = _coordinator(hass)

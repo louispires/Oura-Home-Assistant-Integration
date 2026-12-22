@@ -66,6 +66,8 @@ class HourlySum:
     series: str
     # None: the fetch does not know this hour; the writer keeps what is stored.
     hours: dict[datetime, float | None]
+    # Hours whose minutes are a minimum; the writer keeps a higher stored value.
+    at_least: frozenset[datetime] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,10 @@ def _overlap_minutes(
     return hours
 
 
+def _touches(hour: datetime, periods: Iterable[tuple[datetime, datetime]]) -> bool:
+    return any(start < hour + HOUR and hour < end for start, end in periods)
+
+
 def _duration(seconds: Any) -> str:
     minutes = round((seconds or 0) / 60)
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
@@ -276,6 +282,8 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     # Stored charges inside a failed window must survive the merge.
     charge_coverage = max([coverage, *(end for _, end in failed)])
     periods = []
+    # Between a failed window and the charge at its edge, the ring may have been charging.
+    maybe_charging: list[tuple[datetime, datetime]] = []
     # Samples on both sides of a failed window say nothing about the time between them.
     for ended, stretch in groupby(pairs, key=lambda pair: sum(end <= pair[0] for _, end in failed)):
         stretch = list(stretch)
@@ -292,7 +300,10 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
             # A charge at the edge of a failed window may have started or ended inside it.
             runs_out_of_gap = ended > 0 and start == 0
             runs_into_gap = ended < len(failed) and last == len(samples) - 1
+            if runs_into_gap:
+                maybe_charging.append((times[end], failed[ended][0]))
             if runs_out_of_gap:
+                maybe_charging.append((failed[ended - 1][1], times[start]))
                 # It gives no event, so the merge must also keep a stored one that starts here.
                 charge_coverage = max(charge_coverage, times[end])
             # The start of a charge already running at coverage start is not known either.
@@ -309,9 +320,10 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     history.event_coverage["charging"] = charge_coverage
     hours: dict[datetime, float | None] = dict(_overlap_minutes(coverage, now, periods))
     for hour in hours:
-        if any(start < hour + HOUR and hour < end for start, end in failed):
+        if _touches(hour, failed):
             hours[hour] = None
-    history.sums.append(HourlySum("charging", hours))
+    at_least = frozenset(hour for hour in hours if _touches(hour, maybe_charging))
+    history.sums.append(HourlySum("charging", hours, at_least))
 
 
 def _activity(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
@@ -669,19 +681,18 @@ class OuraHourlyHistory:
         return await _get_baseline_sum(self._hass, sid, before)
 
     async def _async_known_hours(self, series: HourlySum) -> list[tuple[datetime, float]]:
-        """Hours by time, with stored minutes for the unknown ones; an unknown hour never stored is left out."""
-        unknown = [hour for hour, minutes in series.hours.items() if minutes is None]
-        stored: dict[datetime, float] = {}
+        """Hours by time, completed with stored minutes; an unknown hour never stored is left out."""
+        unknown = {hour for hour, minutes in series.hours.items() if minutes is None} | series.at_least
+        known = {hour: minutes for hour, minutes in series.hours.items() if minutes is not None}
         if unknown:
             rows = await self._async_stored_rows(
                 _statistic_id(self._entry, series.series), min(unknown), max(unknown) + HOUR, "state"
             )
-            stored = {dt_util.utc_from_timestamp(row["start"]): row["state"] for row in rows}
-        return sorted(
-            (hour, value)
-            for hour, minutes in series.hours.items()
-            if (value := stored.get(hour) if minutes is None else minutes) is not None
-        )
+            for row in rows:
+                hour = dt_util.utc_from_timestamp(row["start"])
+                if hour in unknown:
+                    known[hour] = max(known.get(hour, 0.0), row["state"])
+        return sorted(known.items())
 
     async def _async_stored_rows(self, sid: str, start: datetime, end: datetime, field: str) -> list[dict[str, Any]]:
         # The recorder does not process its queue before startup has finished, so
