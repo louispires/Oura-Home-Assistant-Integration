@@ -282,8 +282,8 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
     # Stored charges inside a failed window must survive the merge.
     charge_coverage = max([coverage, *(end for _, end in failed)])
     periods = []
-    # Between a failed window and the charge at its edge, the ring may have been charging.
-    maybe_charging: list[tuple[datetime, datetime]] = []
+    # A charge inside a failed window may have gone on until the next sample.
+    maybe_charging = [(end, next((moment for moment, _ in pairs if moment >= end), now)) for _, end in failed]
     # Samples on both sides of a failed window say nothing about the time between them.
     for ended, stretch in groupby(pairs, key=lambda pair: sum(end <= pair[0] for _, end in failed)):
         stretch = list(stretch)
@@ -303,7 +303,6 @@ def _battery(data: dict[str, Any], now: datetime, history: OuraHistory) -> None:
             if runs_into_gap:
                 maybe_charging.append((times[end], failed[ended][0]))
             if runs_out_of_gap:
-                maybe_charging.append((failed[ended - 1][1], times[start]))
                 # It gives no event, so the merge must also keep a stored one that starts here.
                 charge_coverage = max(charge_coverage, times[end])
             # The start of a charge already running at coverage start is not known either.
