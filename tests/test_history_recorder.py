@@ -287,8 +287,9 @@ async def test_a_failed_window_keeps_the_minutes_stored_before(hass):
          {1: 0, 2: 55, 6: 55, 7: 0}),
         ([("2026-12-17T01:10:00Z", True, 20), ("2026-12-17T07:50:00Z", True, 80), ("2026-12-17T08:00:00Z", False, 90)],
          {1: 0, 2: 0, 6: 0, 7: 10}),
+        ([("2026-12-17T02:30:00Z", True, 20), ("2026-12-17T07:40:00Z", False, 90)], {2: 0, 6: 0, 7: 0}),
     ],
-    ids=["every 5 minutes", "sparse"],
+    ids=["every 5 minutes", "sparse", "ended before the next sample"],
 )
 async def test_a_charge_through_a_failed_window_never_lowers_stored_minutes(hass, samples, seen):
     start, end = next(ts for ts, on, _ in samples if on), samples[-1][0]
@@ -301,6 +302,17 @@ async def test_a_charge_through_a_failed_window_never_lowers_stored_minutes(hass
     complete = await _charging_by_hour(hass)
     await _write(hass, OuraHourlyHistory(hass, ENTRY), partial, "2026-12-17T09:00:00+00:00")
     assert await _charging_by_hour(hass) == complete
+
+
+@pytest.mark.anyio
+async def test_a_charge_with_no_sample_after_a_failed_window_keeps_its_stored_minutes(hass):
+    complete = _battery(("2026-12-17T04:00:00Z", True, 20), ("2026-12-17T07:40:00Z", False, 90))
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), complete, "2026-12-17T09:00:00+00:00")
+    stored = await _charging_by_hour(hass)
+
+    nothing = _battery(failed_windows=FAILED_03_TO_06)
+    await _write(hass, OuraHourlyHistory(hass, ENTRY), nothing, "2026-12-17T09:00:00+00:00")
+    assert await _charging_by_hour(hass) == stored
 
 
 @pytest.mark.anyio
