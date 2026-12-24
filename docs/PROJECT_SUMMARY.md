@@ -6,11 +6,11 @@ Home Assistant custom integration for Oura Ring v2 API using OAuth2.
 
 Current release baseline in repository:
 
-- **Version**: 2.13.0
+- **Version**: 2.13.1
 - **Minimum Home Assistant**: 2026.3.0
 - **Entity model**: 118 sensors, 2 binary sensors and 1 calendar (disabled by default)
 - **Architecture**: DataUpdateCoordinator + configuration-driven sensor definitions
-- **Testing**: 312 tests passing in Docker test harness (`homeassistant/home-assistant:2026.11`)
+- **Testing**: 324 tests passing in Docker test harness (`homeassistant/home-assistant:2026.11`)
 
 ## Core Architecture
 

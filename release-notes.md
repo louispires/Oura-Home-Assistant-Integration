@@ -1,4 +1,44 @@
-﻿# Oura Ring v2 Integration v2.13.0
+﻿# Oura Ring v2 Integration v2.13.1
+
+## 🐛 FIXES IN v2.13.1
+
+### Sleep durations of 0
+
+- **Fixed**: a sleep duration of 0 made its sensor unavailable. After a night without deep sleep, Deep Sleep Duration was unavailable while Deep Sleep Percentage showed 0 %. It now reports 0, and so do the other sleep durations, Awake Time, Sleep Latency and Time in Bed ([#96](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/96)).
+
+### Charging history around a failed battery fetch
+
+- **Fixed**: battery history is fetched in 30-day windows. When Oura failed to return one of them, the charging minutes and calendar events of all windows before it were dropped too. Now only the failed window is missing, and hours inside it keep the minutes already stored ([#97](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/97)).
+- **Fixed**: importing again no longer lowers the stored charging minutes next to a failed window ([#101](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/101), [#102](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/102)).
+
+### Accounts without an email
+
+- **Fixed**: accounts whose email Oura does not share were all titled "Oura Ring", so the hourly statistics of two such accounts had the same names. New entries now include the end of the Oura user id, for example `Oura Ring (3d4e5f)` ([#98](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/98)).
+
+### Logging
+
+- **Fixed**: v2.13.0 logged every 404 from Oura at debug level, so a removed or renamed endpoint would have gone unnoticed. Unexpected 404s are errors in the log again. The two expected ones, a deleted rest mode and a ring without battery data, stay at debug ([#100](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/100)).
+
+## 📚 DOCUMENTATION
+
+- **Added**: with the statistics reconcile window set to 0 days, a rest mode that ends more than two days after its start day only reaches the history calendar after running `oura.reconcile_statistics` ([#99](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/99)).
+
+## ⚠️ UPGRADE NOTES
+
+- No configuration changes. Entity ids and statistic ids stay the same.
+- Existing entries keep their title. If you have two accounts titled "Oura Ring", rename one in Home Assistant; its statistics are renamed on the next update.
+- If charging history is missing from your first v2.13.0 import, run `oura.reconcile_statistics` with `days` set to how far back you want it.
+
+## 🧪 TESTING & VALIDATION
+
+- ✅ 324 automated tests passing (up from 312), including six new ones against a real Home Assistant recorder for charging history around a failed battery window.
+- ✅ hassfest and HACS validation pass.
+
+Thanks to [@juanibiapina](https://github.com/juanibiapina) for all seven pull requests.
+
+**Full changes**: [#96](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/96), [#97](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/97), [#98](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/98), [#99](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/99), [#100](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/100), [#101](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/101), [#102](https://github.com/louispires/Oura-Home-Assistant-Integration/pull/102)
+
+# Oura Ring v2 Integration v2.13.0
 
 ## ✨ NEW IN v2.13.0 — intraday history ([#93](https://github.com/louispires/Oura-Home-Assistant-Integration/issues/93))
 
